@@ -6,6 +6,12 @@ service cloud.firestore {
         && exists(/databases/$(database)/documents/members/$(request.auth.uid))
         && get(/databases/$(database)/documents/members/$(request.auth.uid)).data.householdId == hid;
     }
+    function allowedHouseholdCollection(collection) {
+      return collection in [
+        'products', 'customers', 'suppliers', 'stock', 'balances',
+        'documents', 'orders', 'notifications', 'deliverySchedules', 'entries'
+      ];
+    }
 
     // Thành viên chỉ được truy cập dữ liệu đúng hộ đã được quản trị viên cấp.
     // Không cho client tự thêm/sửa thành viên hộ gia đình.
@@ -15,11 +21,11 @@ service cloud.firestore {
     }
 
     match /households/{hid}/{collection}/{docId} {
-      allow read, write: if isMember(hid)
-        && collection in [
-          'products', 'customers', 'suppliers', 'stock', 'balances',
-          'documents', 'orders', 'notifications', 'deliverySchedules', 'entries'
-        ]
+      // Queries list an entire collection, so don't restrict read using docId.
+      allow read: if isMember(hid) && allowedHouseholdCollection(collection);
+      // Keep the document ID format check for every client write.
+      allow write: if isMember(hid)
+        && allowedHouseholdCollection(collection)
         && docId.matches('^[A-Za-z0-9_-]{1,150}$');
     }
   }
