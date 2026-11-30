@@ -91,21 +91,32 @@ class _HomeState extends State<HomeScreen> {
             const SizedBox(height: 4),
             const Text('Danh mục hải sản, khách hàng, nhà cung cấp, công nợ và phiếu nhập/bán.'),
             const SizedBox(height: 10),
-            Wrap(spacing: 8, runSpacing: 8, children: [
-              OutlinedButton.icon(onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const MasterDataScreen(initialTab: 0))), icon: const Icon(Icons.set_meal_outlined), label: const Text('Hải sản')),
-              OutlinedButton.icon(onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const MasterDataScreen(initialTab: 1))), icon: const Icon(Icons.people_outline), label: const Text('Khách hàng')),
-              OutlinedButton.icon(onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const MasterDataScreen(initialTab: 2))), icon: const Icon(Icons.storefront_outlined), label: const Text('Nhà cung cấp')),
-              OutlinedButton.icon(onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const BalanceScreen())), icon: const Icon(Icons.account_balance_wallet_outlined), label: const Text('Công nợ & thu/trả')),
-              OutlinedButton.icon(onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const OrderManagementScreen())), icon: const Icon(Icons.fact_check_outlined), label: const Text('Theo dõi phiếu nhập/xuất')),
-              FilledButton.icon(onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const BookkeepingScreen())), icon: const Icon(Icons.add_shopping_cart), label: const Text('Lập phiếu nhập/bán')),
-            ]),
+            LayoutBuilder(builder: (context, constraints) {
+              final columns = constraints.maxWidth >= 680 ? 3 : 2;
+              return GridView.count(
+                crossAxisCount: columns,
+                shrinkWrap: true,
+                physics: const NeverScrollableScrollPhysics(),
+                mainAxisSpacing: 8,
+                crossAxisSpacing: 8,
+                childAspectRatio: columns == 2 ? 2.35 : 2.7,
+                children: [
+                  _onlineAction('Hải sản', Icons.set_meal_outlined, () => openMasterData(0)),
+                  _onlineAction('Khách hàng', Icons.people_outline, () => openMasterData(1)),
+                  _onlineAction('Nhà cung cấp', Icons.storefront_outlined, () => openMasterData(2)),
+                  _onlineAction('Công nợ & thu/trả', Icons.account_balance_wallet_outlined, () => Navigator.push(context, MaterialPageRoute(builder: (_) => const BalanceScreen()))),
+                  _onlineAction('Theo dõi phiếu nhập/xuất', Icons.fact_check_outlined, () => Navigator.push(context, MaterialPageRoute(builder: (_) => const OrderManagementScreen()))),
+                  _onlineAction('Lập phiếu nhập/bán', Icons.add_shopping_cart, () => Navigator.push(context, MaterialPageRoute(builder: (_) => const BookkeepingScreen())), primary: true),
+                ],
+              );
+            }),
           ]),
         ),
       ),
       const SizedBox(height: 14),
       Container(padding: const EdgeInsets.all(20), decoration: BoxDecoration(gradient: const LinearGradient(colors: [Color(0xff087f72), Color(0xff16a38d)], begin: Alignment.topLeft, end: Alignment.bottomRight), borderRadius: BorderRadius.circular(24)), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Text('HÔM NAY · ${DateFormat('dd/MM/yyyy').format(DateTime.now())}', style: const TextStyle(color: Color(0xffd5f4e9), fontSize: 13, fontWeight: FontWeight.w600)),
-        const SizedBox(height: 10), const Text('Chào buổi sáng 👋', style: TextStyle(color: Colors.white, fontSize: 23, fontWeight: FontWeight.w800)),
+        const SizedBox(height: 10), Text('${_greeting(DateTime.now())} 👋', style: const TextStyle(color: Colors.white, fontSize: 23, fontWeight: FontWeight.w800)),
         const SizedBox(height: 4), const Text('Cùng xem tình hình kinh doanh hôm nay', style: TextStyle(color: Color(0xffe1f7f0), fontSize: 13)),
         const SizedBox(height: 18), const Text('DOANH THU HÔM NAY', style: TextStyle(color: Color(0xffc8eee2), letterSpacing: 1, fontSize: 11, fontWeight: FontWeight.w700)),
         const SizedBox(height: 4), Text(vnd(today.revenue), style: const TextStyle(color: Colors.white, fontSize: 28, fontWeight: FontWeight.w800)),
@@ -125,6 +136,32 @@ class _HomeState extends State<HomeScreen> {
     ]);
   }
 
+  String _greeting(DateTime now) {
+    if (now.hour < 11) return 'Chào buổi sáng';
+    if (now.hour < 14) return 'Chào buổi trưa';
+    if (now.hour < 18) return 'Chào buổi chiều';
+    return 'Chào buổi tối';
+  }
+
+  Widget _onlineAction(String label, IconData icon, VoidCallback onTap,
+      {bool primary = false}) => Card(
+        margin: EdgeInsets.zero,
+        color: primary ? const Color(0xffe5f4ef) : Colors.white,
+        child: InkWell(
+          borderRadius: BorderRadius.circular(16),
+          onTap: onTap,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+            child: Row(children: [
+              Icon(icon, color: const Color(0xff087f72), size: 22),
+              const SizedBox(width: 8),
+              Expanded(child: Text(label, maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w600, height: 1.15))),
+              const Icon(Icons.chevron_right, size: 18, color: Color(0xff71817c)),
+            ]),
+          ),
+        ),
+      );
+
   Widget _onlineSummary() {
     if (!CloudSync.instance.ready || CloudSync.instance.householdId == null) {
       return Card(child: ListTile(
@@ -143,7 +180,15 @@ class _HomeState extends State<HomeScreen> {
           .snapshots(),
       builder: (context, docs) {
         if (docs.hasError) {
-          return Card(child: ListTile(leading: const Icon(Icons.error_outline), title: const Text('Không đọc được sổ trực tuyến'), subtitle: Text('${docs.error}')));
+          final permissionDenied = '${docs.error}'.contains('permission-denied');
+          return Card(color: const Color(0xfffff3e8), child: ListTile(
+            leading: const Icon(Icons.cloud_off_outlined, color: Color(0xffa85b13)),
+            title: const Text('Chưa tải được số liệu trực tuyến'),
+            subtitle: Text(permissionDenied
+                ? 'Tài khoản chưa có quyền đọc sổ của gia đình. Kiểm tra thành viên và Rules Firestore.'
+                : 'Kiểm tra kết nối mạng rồi thử tải lại.'),
+            trailing: IconButton(tooltip: 'Thử lại', onPressed: () => setState(() {}), icon: const Icon(Icons.refresh)),
+          ));
         }
         if (!docs.hasData) return const LinearProgressIndicator();
         final today = DateTime.now();
@@ -195,7 +240,7 @@ class _HomeState extends State<HomeScreen> {
                     _onlineMetric('Khách còn nợ', customerDebt),
                     _onlineMetric('Nợ nhà cung cấp', supplierDebt),
                   ]),
-                  if (balances.hasError) Padding(padding: const EdgeInsets.only(top: 8), child: Text('Không đọc được công nợ: ${balances.error}')),
+                  if (balances.hasError) const Padding(padding: EdgeInsets.only(top: 8), child: Text('Chưa tải được số dư công nợ. Thử làm mới màn hình.')),
                 ]),
               ),
             );
