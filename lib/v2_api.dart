@@ -1,152 +1,768 @@
 import 'dart:convert';
 import 'package:cloud_firestore/cloud_firestore.dart';
-import 'package:cloud_functions/cloud_functions.dart';
+import 'package:firebase_auth/firebase_auth.dart';
+import 'package:flutter/services.dart';
 import 'cloud_sync.dart';
 
 class FamilyApi {
   static String get household =>
       CloudSync.instance.householdId ??
-      (throw StateError('Đăng nhập để xác nhận phiếu trên nhiều điện thoại.'));
+      (throw StateError('Đăng nhập tài khoản gia đình trước.'));
+  static String get uid =>
+      FirebaseAuth.instance.currentUser?.uid ??
+      (throw StateError('Phiên đăng nhập đã hết. Hãy đăng nhập lại.'));
+  static FirebaseFirestore get db => FirebaseFirestore.instance;
   static CollectionReference<Map<String, dynamic>> collection(String name) =>
-      FirebaseFirestore.instance
-          .collection('households')
-          .doc(household)
-          .collection(name);
-  static Future<Map<String, dynamic>> post(Map<String, dynamic> payload) async {
-    final r = await FirebaseFunctions.instance
-        .httpsCallable('postDocument')
-        .call(payload);
-    return Map<String, dynamic>.from(r.data as Map);
+      db.collection('households').doc(household).collection(name);
+  static DocumentReference<Map<String, dynamic>> _doc(String name, String id) =>
+      collection(name).doc(id);
+  static int _int(dynamic v, String label, {int min = 0}) {
+    if (v is! num || !v.isFinite || v != v.round() || v < min)
+      throw StateError('$label không hợp lệ.');
+    return v.toInt();
   }
 
+  static String _text(dynamic v, String label, {int max = 150}) {
+    if (v is! String || v.trim().isEmpty || v.length > max)
+      throw StateError('$label không hợp lệ.');
+    return v.trim();
+  }
+
+  static Map<String, dynamic> _normalizeLines(dynamic source) {
+    if (source is! List || source.isEmpty || source.length > 100)
+      throw StateError('Phiếu cần từ 1 đến 100 mặt hàng.');
+    final rows = <Map<String, dynamic>>[];
+    for (final raw in source) {
+      final line = Map<String, dynamic>.from(raw as Map);
+      final productId = _text(line['productId'], 'Mã hàng', max: 100);
+      final q = _int(line['quantityMilli'], 'Số lượng', min: 1);
+      final factor = _int(line['factorMilli'], 'Hệ số quy đổi', min: 1);
+      final numerator = q * factor;
+      if (numerator % 1000 != 0)
+        throw StateError('Số lượng quy đổi không chính xác.');
+      final base = numerator ~/ 1000;
+      final unit = _text(line['unit'], 'Đơn vị', max: 30);
+      final price = _int(line['unitPrice'], 'Đơn giá');
+      rows.add({
+        'productId': productId,
+        'quantityMilli': q,
+        'factorMilli': factor,
+        'baseMilli': base,
+        'unit': unit,
+        'unitPrice': price,
+        'total': (price * q / 1000).round()
+      });
+    }
+    return {'lines': rows};
+  }
+
+  static Future<Map<String, dynamic>> _productData(String id) async =>
+      (await _doc('products', id).get()).data() ??
+      (throw StateError('Mặt hàng không tồn tại: $id'));
+  static void _validateProductLine(
+      Map<String, dynamic> line, Map<String, dynamic> p) {
+    final unit = line['unit'];
+    final factor = line['factorMilli'];
+    final units = Map<String, dynamic>.from((p['units'] as Map?) ?? const {});
+    if (unit != p['baseUnit'] && units[unit] != factor && units[unit] != -1)
+      throw StateError('Chưa cấu hình đơn vị quy đổi: $unit');
+    if (unit == p['baseUnit'] && factor != 1000)
+      throw StateError('Hệ số của đơn vị chuẩn phải là 1.');
+  }
+
+  static Future<Map<String, dynamic>> post(
+          Map<String, dynamic> payload) async =>
+      _postLedger(payload);
   static Future<Map<String, dynamic>> createOrder(
       Map<String, dynamic> payload) async {
-    final r = await FirebaseFunctions.instance
-        .httpsCallable('createOrder')
-        .call(payload);
-    return Map<String, dynamic>.from(r.data as Map);
+    final id = _text(payload['idempotencyKey'], 'Mã phiếu', max: 100),
+        kind = _text(payload['kind'], 'Loại phiếu', max: 20);
+    if (!RegExp(r'^[A-Za-z0-9_-]{8,100}$').hasMatch(id) ||
+        !['purchase', 'sale'].contains(kind))
+      throw StateError('Mã hoặc loại phiếu không hợp lệ.');
+    final partyId = _text(payload['counterpartyId'],
+        kind == 'purchase' ? 'Nhà cung cấp' : 'Khách hàng',
+        max: 100);
+    final partyKind = kind == 'purchase' ? 'suppliers' : 'customers';
+    final party = await _doc(partyKind, partyId).get();
+    if (!party.exists)
+      throw StateError(
+          'Không tìm thấy ${kind == 'purchase' ? 'nhà cung cấp' : 'khách hàng'}.');
+    final lines = _normalizeLines(payload['lines'])['lines']
+        as List<Map<String, dynamic>>;
+    final products = <String, Map<String, dynamic>>{};
+    for (final l in lines) {
+      products[l['productId'] as String] ??=
+          await _productData(l['productId'] as String);
+      _validateProductLine(l, products[l['productId']]!);
+    }
+    final at = DateTime.tryParse('${payload['scheduledAt']}');
+    if (at == null) throw StateError('Ngày giờ dự kiến không hợp lệ.');
+    final paid = _int(payload['paidVnd'] ?? 0, 'Tiền đã trả/thu'),
+        fee = _int(payload['feeVnd'] ?? 0, 'Chi phí nhập'),
+        discount = _int(payload['discountVnd'] ?? 0, 'Chiết khấu');
+    final gross = lines.fold<int>(0, (s, l) => s + (l['total'] as int));
+    if (kind == 'purchase' && paid > gross + fee)
+      throw StateError('Tiền trả vượt tổng tiền nhập.');
+    if (kind == 'sale' && (discount > gross || paid > gross - discount))
+      throw StateError('Tiền thu/chiết khấu vượt tổng tiền bán.');
+    final ref = _doc('orders', id);
+    return db.runTransaction((tx) async {
+      final existing = await tx.get(ref);
+      if (existing.exists) {
+        if (existing.data()?['createdBy'] != uid)
+          throw StateError('Mã phiếu đã được sử dụng.');
+        return {'id': id, 'status': existing.data()?['status']};
+      }
+      final names = {for (final e in products.entries) e.key: e.value['name']};
+      final cooked = lines
+          .map((l) => {...l, 'productName': names[l['productId']]})
+          .toList();
+      tx.set(ref, {
+        'kind': kind,
+        'counterpartyId': partyId,
+        'counterpartyName': party.data()?['name'] ?? '',
+        'lines': cooked,
+        'paidVnd': paid,
+        'feeVnd': fee,
+        'discountVnd': discount,
+        'grossVnd': gross,
+        'scheduledAt': Timestamp.fromDate(at.toUtc()),
+        'status': 'pending',
+        'reminderSent': false,
+        'overdueSent': false,
+        'createdBy': uid,
+        'createdAt': FieldValue.serverTimestamp()
+      });
+      final notice = _doc('notifications', '${id}_created');
+      tx.set(
+          notice,
+          _notice(
+              kind == 'purchase' ? 'Phiếu chờ nhập mới' : 'Đơn chờ xuất mới',
+              '${party.data()?['name'] ?? ''}: $gross đ · dự kiến ${at.toLocal()}',
+              'orderCreated',
+              id));
+      return {'id': id, 'status': 'pending'};
+    });
   }
 
   static Future<Map<String, dynamic>> confirmOrder(String orderId) async {
-    final r = await FirebaseFunctions.instance
-        .httpsCallable('confirmOrder')
-        .call({'orderId': orderId});
-    return Map<String, dynamic>.from(r.data as Map);
+    final orderRef = _doc('orders', orderId);
+    return db.runTransaction((tx) async {
+      final orderSnap = await tx.get(orderRef);
+      if (!orderSnap.exists) throw StateError('Không tìm thấy phiếu.');
+      final o = orderSnap.data()!;
+      if (o['status'] == 'confirmed')
+        return {'id': orderId, 'alreadyConfirmed': true};
+      if (o['status'] != 'pending')
+        throw StateError('Phiếu đã hủy hoặc không còn chờ xác nhận.');
+      final lines = (o['lines'] as List)
+          .map((e) => Map<String, dynamic>.from(e as Map))
+          .toList();
+      final productIds = lines.map((l) => '${l['productId']}').toSet().toList()
+        ..sort();
+      final productRefs = productIds.map((id) => _doc('products', id)).toList();
+      final stockRefs = productIds.map((id) => _doc('stock', id)).toList();
+      final balanceRef = _doc('balances',
+          '${o['kind'] == 'purchase' ? 'supplier' : 'customer'}_${o['counterpartyId']}');
+      final docRef = _doc('documents', '${orderId}_posted');
+      final noticeRef = _doc('notifications', '${orderId}_confirmed');
+      final productSnaps = await Future.wait(productRefs.map(tx.get));
+      final stockSnaps = await Future.wait(stockRefs.map(tx.get));
+      final balanceSnap = await tx.get(balanceRef);
+      final docSnap = await tx.get(docRef);
+      if (docSnap.exists)
+        throw StateError(
+            'Phiếu đã được ghi sổ nhưng chưa cập nhật trạng thái. Hãy tải lại.');
+      final ps = <String, Map<String, dynamic>>{};
+      final stock = <String, Map<String, dynamic>>{};
+      for (var i = 0; i < productIds.length; i++) {
+        ps[productIds[i]] = productSnaps[i].data() ??
+            (throw StateError('Không tìm thấy mặt hàng ${productIds[i]}'));
+        final s = stockSnaps[i].data() ?? {};
+        stock[productIds[i]] = {
+          'qtyMilli': s['qtyMilli'] ?? 0,
+          'valueVnd': s['valueVnd'] ?? 0,
+          'version': s['version'] ?? 0
+        };
+      }
+      for (final l in lines) {
+        _validateProductLine(l, ps[l['productId']]!);
+      }
+      final kind = '${o['kind']}';
+      final paid = _int(o['paidVnd'] ?? 0, 'Tiền thanh toán'),
+          fee = _int(o['feeVnd'] ?? 0, 'Chi phí'),
+          discount = _int(o['discountVnd'] ?? 0, 'Chiết khấu');
+      var gross = 0, cogs = 0;
+      final itemRows = <Map<String, dynamic>>[];
+      if (kind == 'sale') {
+        final demand = <String, int>{};
+        for (final l in lines) {
+          final id = '${l['productId']}';
+          demand[id] = (demand[id] ?? 0) + (l['baseMilli'] as int);
+        }
+        for (final e in demand.entries) {
+          if ((stock[e.key]!['qtyMilli'] as int) < e.value)
+            throw StateError('Không đủ tồn kho: ${ps[e.key]!['name']}');
+        }
+        for (final l in lines) {
+          final s = stock[l['productId']]!;
+          final qty = s['qtyMilli'] as int,
+              value = s['valueVnd'] as int,
+              sold = l['baseMilli'] as int;
+          final cost = sold == qty ? value : (value * sold / qty).round();
+          s['qtyMilli'] = qty - sold;
+          s['valueVnd'] = value - cost;
+          s['version'] = (s['version'] as int) + 1;
+          gross += l['total'] as int;
+          cogs += cost;
+          itemRows.add({...l, 'cogsVnd': cost});
+        }
+        if (discount > gross || paid > gross - discount)
+          throw StateError('Tiền thu vượt tổng tiền bán.');
+      } else {
+        final sum = lines.fold<int>(0, (s, l) => s + (l['total'] as int));
+        if (sum <= 0) throw StateError('Giá trị nhập phải lớn hơn 0.');
+        var allocated = 0;
+        for (var i = 0; i < lines.length; i++) {
+          final l = lines[i], s = stock[l['productId']]!;
+          final feePart = i == lines.length - 1
+              ? fee - allocated
+              : (fee * (l['total'] as int) ~/ sum);
+          allocated += feePart;
+          s['qtyMilli'] = (s['qtyMilli'] as int) + (l['baseMilli'] as int);
+          s['valueVnd'] =
+              (s['valueVnd'] as int) + (l['total'] as int) + feePart;
+          s['version'] = (s['version'] as int) + 1;
+          gross += l['total'] as int;
+          itemRows.add({...l, 'allocatedFeeVnd': feePart});
+        }
+        if (paid > gross + fee)
+          throw StateError('Tiền trả vượt tổng tiền nhập.');
+      }
+      final due = kind == 'sale' ? gross - discount - paid : gross + fee - paid;
+      final oldBalance =
+          _int(balanceSnap.data()?['balanceVnd'] ?? 0, 'Công nợ');
+      final newBalance = oldBalance + due;
+      if (newBalance < 0) throw StateError('Công nợ không hợp lệ.');
+      for (final id in productIds) tx.set(_doc('stock', id), stock[id]!);
+      tx.set(
+          balanceRef,
+          {'balanceVnd': newBalance, 'updatedAt': FieldValue.serverTimestamp()},
+          SetOptions(merge: true));
+      tx.set(docRef, {
+        'kind': kind,
+        'counterpartyId': o['counterpartyId'],
+        'relatedId': orderId,
+        'lines': itemRows,
+        'feeVnd': fee,
+        'discountVnd': discount,
+        'paidVnd': paid,
+        'dueVnd': due,
+        'returnedMilli': <String, int>{},
+        'status': 'posted',
+        'stockVersions': {
+          for (final id in productIds) id: stock[id]!['version']
+        },
+        'createdBy': uid,
+        'createdAt': FieldValue.serverTimestamp(),
+        'summary': {
+          'grossVnd': gross,
+          'cogsVnd': cogs,
+          'paidVnd': paid,
+          'receivableDelta': kind == 'sale' ? due : 0,
+          'payableDelta': kind == 'purchase' ? due : 0
+        }
+      });
+      tx.update(orderRef, {
+        'status': 'confirmed',
+        'confirmedBy': uid,
+        'confirmedAt': FieldValue.serverTimestamp(),
+        'documentId': docRef.id
+      });
+      tx.set(
+          noticeRef,
+          _notice(
+              kind == 'purchase'
+                  ? 'Đã xác nhận nhập hàng'
+                  : 'Đã xác nhận xuất hàng',
+              '${o['counterpartyName']}: $gross đ',
+              'orderConfirmed',
+              orderId));
+      return {'id': orderId, 'status': 'confirmed', 'documentId': docRef.id};
+    });
   }
 
-  static Future<Map<String, dynamic>> cancelOrder(String orderId) async {
-    final r = await FirebaseFunctions.instance
-        .httpsCallable('cancelOrder')
-        .call({'orderId': orderId});
-    return Map<String, dynamic>.from(r.data as Map);
+  static Future<Map<String, dynamic>> cancelOrder(String id) async {
+    final ref = _doc('orders', id),
+        notice = _doc('notifications', '${id}_cancelled');
+    return db.runTransaction((tx) async {
+      final s = await tx.get(ref);
+      if (!s.exists || s.data()?['status'] != 'pending')
+        throw StateError('Chỉ hủy được phiếu đang chờ.');
+      tx.update(ref, {
+        'status': 'cancelled',
+        'cancelledBy': uid,
+        'cancelledAt': FieldValue.serverTimestamp()
+      });
+      tx.set(notice,
+          _notice('Phiếu đã hủy', 'Mã phiếu $id', 'orderCancelled', id));
+      return {'id': id, 'status': 'cancelled'};
+    });
   }
 
-  static Future<void> markNotificationRead(String notificationId) async {
-    await FirebaseFunctions.instance
-        .httpsCallable('markNotificationRead')
-        .call({'notificationId': notificationId});
+  static Future<void> markNotificationRead(String id) async {
+    await _doc('notifications', id).update({
+      'readBy': FieldValue.arrayUnion([uid])
+    });
   }
 
-  static Future<Map<String, dynamic>?> operationStatus(String key) async {
-    final snap = await collection('documents')
-        .doc(key)
+  static Future<Map<String, dynamic>> operationStatus(String key) async {
+    final s = await _doc('documents', key)
         .get(const GetOptions(source: Source.server));
-    return snap.exists
-        ? <String, dynamic>{'id': snap.id, ...?snap.data()}
-        : null;
+    return s.exists ? {'id': s.id, ...s.data()!} : {};
   }
 
   static Future<void> master(
       String kind, String id, Map<String, dynamic> data) async {
-    if (!['products', 'customers', 'suppliers'].contains(kind)) {
-      throw ArgumentError.value(kind, 'kind', 'Danh mục không hợp lệ');
+    if (!['products', 'customers', 'suppliers'].contains(kind))
+      throw ArgumentError('Danh mục không hợp lệ');
+    final name = _text(data['name'], 'Tên', max: 120);
+    final body = <String, dynamic>{'name': name};
+    if (kind == 'products') {
+      body.addAll({
+        'baseUnit': _text(data['baseUnit'] ?? 'kg', 'Đơn vị chuẩn', max: 30),
+        'category': (data['category'] ?? 'Khác').toString(),
+        'units': Map<String, dynamic>.from((data['units'] as Map?) ?? const {})
+      });
+      for (final f in ['retailVnd', 'wholesaleVnd']) {
+        if (data[f] != null) body[f] = _int(data[f], f);
+      }
+    } else {
+      for (final f in ['phone', 'address', 'gender', 'work']) {
+        if (data[f] != null) body[f] = '${data[f]}';
+      }
     }
-    await FirebaseFunctions.instance.httpsCallable('upsertMaster').call({
-      'kind': kind,
-      'id': id,
-      'data': data,
+    final ref = _doc(kind, id);
+    await db.runTransaction((tx) async {
+      final old = await tx.get(ref);
+      if (kind == 'products' &&
+          old.exists &&
+          old.data()?['baseUnit'] != body['baseUnit'])
+        throw StateError(
+            'Không thể đổi đơn vị chuẩn sau khi đã dùng mặt hàng.');
+      tx.set(ref, {...body, 'updatedAt': FieldValue.serverTimestamp()},
+          SetOptions(merge: true));
     });
   }
 
   static Future<Map<String, dynamic>> seedCatalog() async {
-    final result = await FirebaseFunctions.instance
-        .httpsCallable('seedCatalog')
-        .call();
-    return Map<String, dynamic>.from(result.data as Map);
+    final parsed =
+        jsonDecode(await rootBundle.loadString('assets/catalog.json')) as List;
+    final rows = parsed.cast<Map<String, dynamic>>();
+    var added = 0, skipped = 0;
+    for (var start = 0; start < rows.length; start += 400) {
+      final batch = db.batch();
+      for (final row in rows.skip(start).take(400)) {
+        final ref = _doc('products', '${row['code']}');
+        final existing = await ref.get();
+        if (existing.exists) {
+          skipped++;
+          continue;
+        }
+        batch.set(ref, {
+          'name': row['name'],
+          'category': row['category'],
+          'baseUnit': row['base_unit'] ?? 'kg',
+          'sourceType': row['source_type'] ?? 'local',
+          'units': <String, dynamic>{},
+          'retailVnd': 0,
+          'wholesaleVnd': 0,
+          'createdAt': FieldValue.serverTimestamp(),
+          'updatedAt': FieldValue.serverTimestamp()
+        });
+        added++;
+      }
+      await batch.commit();
+    }
+    return {'added': added, 'skipped': skipped, 'total': rows.length};
   }
 
   static Future<Map<String, dynamic>> createDeliverySchedule(
       Map<String, dynamic> payload) async {
-    final r = await FirebaseFunctions.instance
-        .httpsCallable('createDeliverySchedule')
-        .call(payload);
-    return Map<String, dynamic>.from(r.data as Map);
+    final id = _text(payload['idempotencyKey'], 'Mã lịch', max: 100),
+        ids = (payload['customerIds'] as List? ?? [])
+            .map((e) => '$e')
+            .toSet()
+            .toList();
+    if (ids.isEmpty || ids.length > 100)
+      throw StateError('Chọn từ 1 đến 100 khách hàng.');
+    final at = DateTime.tryParse('${payload['scheduledAt']}');
+    if (at == null) throw StateError('Ngày giờ giao không hợp lệ.');
+    final hours = _int(payload['remindHours'] ?? 1, 'Giờ nhắc');
+    if (![0, 1, 2, 4, 12, 24].contains(hours))
+      throw StateError('Khoảng nhắc không hợp lệ.');
+    final customers = <String>[];
+    for (final cid in ids) {
+      final c = await _doc('customers', cid).get();
+      if (!c.exists) throw StateError('Không tìm thấy khách hàng $cid');
+      customers.add('${c.data()?['name'] ?? cid}');
+    }
+    final ref = _doc('deliverySchedules', id),
+        notice = _doc('notifications', '${id}_created');
+    return db.runTransaction((tx) async {
+      final old = await tx.get(ref);
+      if (old.exists) return {'id': id, 'status': old.data()?['status']};
+      tx.set(ref, {
+        'customerIds': ids,
+        'customerNames': customers,
+        'scheduledAt': Timestamp.fromDate(at.toUtc()),
+        'remindHours': hours,
+        'note': '${payload['note'] ?? ''}',
+        'status': 'pending',
+        'reminderSent': false,
+        'overdueSent': false,
+        'createdBy': uid,
+        'createdAt': FieldValue.serverTimestamp()
+      });
+      tx.set(
+          notice,
+          _notice(
+              'Đã lập lịch giao hàng',
+              '${customers.join(', ')} · ${at.toLocal()}',
+              'deliveryCreated',
+              id));
+      return {'id': id, 'status': 'pending'};
+    });
   }
 
   static Future<void> updateDeliverySchedule(String id, String action) async {
-    await FirebaseFunctions.instance
-        .httpsCallable('updateDeliverySchedule')
-        .call({'scheduleId': id, 'action': action});
+    if (!['complete', 'cancel'].contains(action))
+      throw StateError('Thao tác không hợp lệ.');
+    final ref = _doc('deliverySchedules', id),
+        notice = _doc('notifications', '${id}_$action');
+    await db.runTransaction((tx) async {
+      final s = await tx.get(ref);
+      if (!s.exists || s.data()?['status'] != 'pending')
+        throw StateError('Lịch không còn chờ giao.');
+      final status = action == 'complete' ? 'completed' : 'cancelled';
+      tx.update(ref, {
+        'status': status,
+        'updatedBy': uid,
+        'updatedAt': FieldValue.serverTimestamp()
+      });
+      tx.set(
+          notice,
+          _notice(
+              status == 'completed'
+                  ? 'Đã hoàn thành lịch giao'
+                  : 'Đã hủy lịch giao',
+              (s.data()?['customerNames'] as List? ?? []).join(', '),
+              status == 'completed' ? 'deliveryCompleted' : 'deliveryCancelled',
+              id));
+    });
   }
 
+  static Future<void> checkReminders() async {
+    final now = DateTime.now();
+    final query =
+        await collection('orders').where('status', isEqualTo: 'pending').get();
+    final deliveries = await collection('deliverySchedules')
+        .where('status', isEqualTo: 'pending')
+        .get();
+    for (final snap in [...query.docs, ...deliveries.docs]) {
+      final d = snap.data();
+      final at = (d['scheduledAt'] as Timestamp?)?.toDate();
+      if (at == null) continue;
+      final late = !at.isAfter(now);
+      final window = Duration(hours: (d['remindHours'] as num?)?.toInt() ?? 1);
+      final soon = !late && at.difference(now) <= window;
+      if (!late && !soon) continue;
+      final delivery = snap.reference.parent.id == 'deliverySchedules';
+      final mark = late ? 'overdueSent' : 'reminderSent';
+      if (d[mark] == true) continue;
+      final nref = _doc('notifications',
+          '${snap.id}_${delivery ? 'delivery' : 'order'}_${late ? 'overdue' : 'soon'}');
+      await db.runTransaction((tx) async {
+        final latest = await tx.get(snap.reference),
+            notice = await tx.get(nref);
+        if (!latest.exists ||
+            latest.data()?['status'] != 'pending' ||
+            latest.data()?[mark] == true ||
+            notice.exists) return;
+        tx.set(
+            nref,
+            _notice(
+                delivery
+                    ? (late ? 'Lịch giao đã quá giờ' : 'Sắp đến giờ giao hàng')
+                    : (late
+                        ? 'Phiếu quá giờ, chưa xác nhận'
+                        : 'Sắp đến giờ nhập/xuất hàng'),
+                delivery
+                    ? '${(d['customerNames'] as List? ?? []).join(', ')}: ${at.toLocal()}'
+                    : '${d['counterpartyName']}: ${at.toLocal()}',
+                delivery
+                    ? (late ? 'deliveryOverdue' : 'deliveryDueSoon')
+                    : (late ? 'orderOverdue' : 'orderDueSoon'),
+                snap.id));
+        tx.update(snap.reference, {mark: true});
+      });
+    }
+  }
+
+  static Map<String, dynamic> _notice(
+          String title, String body, String type, String id) =>
+      {
+        'type': type,
+        'title': title,
+        'body': body,
+        'orderId': id,
+        'readBy': <String>[],
+        'createdBy': uid,
+        'createdAt': FieldValue.serverTimestamp()
+      };
+  static Future<Map<String, dynamic>> _postLedger(
+      Map<String, dynamic> payload) async {
+    final kind = _text(payload['kind'], 'Loại phiếu', max: 30);
+    if (!['purchase', 'sale', 'collect', 'paySupplier'].contains(kind))
+      throw StateError('Loại phiếu không hợp lệ.');
+    final id = _text(payload['idempotencyKey'], 'Mã phiếu', max: 100);
+    final party = '${payload['counterpartyId'] ?? ''}';
+    final paid =
+        _int(payload['paidVnd'] ?? payload['amountVnd'] ?? 0, 'Số tiền');
+    final fee = _int(payload['feeVnd'] ?? 0, 'Chi phí'),
+        discount = _int(payload['discountVnd'] ?? 0, 'Chiết khấu');
+    if (kind == 'collect' || kind == 'paySupplier') {
+      final existingRef = _doc('documents', id),
+          balRef = _doc('balances',
+              '${kind == 'collect' ? 'customer' : 'supplier'}_$party');
+      final allocations = (payload['allocations'] as List? ?? []).cast<Map>();
+      if (allocations.isEmpty)
+        throw StateError('Không có phiếu công nợ để phân bổ.');
+      return db.runTransaction((tx) async {
+        final exists = await tx.get(existingRef);
+        if (exists.exists)
+          return {
+            'id': id,
+            'alreadyPosted': true,
+            'paidVnd': paid,
+            'remainingBalanceVnd': 0
+          };
+        final bal = await tx.get(balRef);
+        final docs = <String, DocumentSnapshot<Map<String, dynamic>>>{};
+        for (final a in allocations) {
+          final ref = _doc('documents', '${a['id']}');
+          docs[ref.id] = await tx.get(ref);
+        }
+        final total = allocations.fold<int>(
+            0, (s, a) => s + _int(a['amountVnd'], 'Phân bổ', min: 1));
+        if (total != paid)
+          throw StateError('Tổng phân bổ khác số tiền thu/chi.');
+        var current = _int(bal.data()?['balanceVnd'] ?? 0, 'Công nợ');
+        if (current < paid) throw StateError('Số tiền vượt công nợ hiện tại.');
+        for (final a in allocations) {
+          final snap = docs['${a['id']}']!;
+          final x = snap.data();
+          if (!snap.exists ||
+              x?['counterpartyId'] != party ||
+              x?['kind'] != (kind == 'collect' ? 'sale' : 'purchase') ||
+              x?['status'] != 'posted')
+            throw StateError('Phiếu công nợ không hợp lệ.');
+          final n = _int(a['amountVnd'], 'Phân bổ', min: 1),
+              due = _int(x?['dueVnd'], 'Còn nợ');
+          if (n > due)
+            throw StateError('Phân bổ vượt nợ của phiếu ${snap.id}.');
+        }
+        for (final a in allocations) {
+          final ref = _doc('documents', '${a['id']}'),
+              x = docs['${a['id']}']!.data()!;
+          tx.update(ref, {
+            'dueVnd': (x['dueVnd'] as num).toInt() - (a['amountVnd'] as int),
+            'updatedAt': FieldValue.serverTimestamp()
+          });
+        }
+        current -= paid;
+        tx.set(
+            balRef,
+            {'balanceVnd': current, 'updatedAt': FieldValue.serverTimestamp()},
+            SetOptions(merge: true));
+        tx.set(existingRef, {
+          'kind': kind,
+          'counterpartyId': party,
+          'allocations': allocations,
+          'paidVnd': paid,
+          'status': 'posted',
+          'createdAt': FieldValue.serverTimestamp(),
+          'createdBy': uid
+        });
+        return {
+          'id': id,
+          'paidVnd': paid,
+          'remainingBalanceVnd': current,
+          'alreadyPosted': false
+        };
+      });
+    }
+    final lines = _normalizeLines(payload['lines'])['lines']
+        as List<Map<String, dynamic>>;
+    final products = <String, Map<String, dynamic>>{};
+    for (final l in lines) {
+      products[l['productId']] ??= await _productData(l['productId']);
+      _validateProductLine(l, products[l['productId']]!);
+    }
+    final ids = lines.map((l) => l['productId'] as String).toSet().toList()
+      ..sort();
+    final refs = ids.map((i) => _doc('stock', i)).toList(),
+        pref = ids.map((i) => _doc('products', i)).toList();
+    final bref = _doc('balances',
+            '${kind == 'purchase' ? 'supplier' : 'customer'}_$party'),
+        dref = _doc('documents', id);
+    final partyRef =
+        _doc(kind == 'purchase' ? 'suppliers' : 'customers', party);
+    final gross = lines.fold<int>(0, (s, l) => s + (l['total'] as int));
+    return db.runTransaction((tx) async {
+      final old = await tx.get(dref);
+      if (old.exists)
+        return {'id': id, 'alreadyPosted': true, ...?old.data()?['summary']};
+      final ps = await Future.wait(pref.map(tx.get)),
+          ss = await Future.wait(refs.map(tx.get));
+      final bal = await tx.get(bref), p = await tx.get(partyRef);
+      if (!p.exists)
+        throw StateError('Không tìm thấy khách hàng/nhà cung cấp.');
+      final stock = <String, Map<String, dynamic>>{};
+      for (var i = 0; i < ids.length; i++) {
+        final s = ss[i].data() ?? {};
+        stock[ids[i]] = {
+          'qtyMilli': s['qtyMilli'] ?? 0,
+          'valueVnd': s['valueVnd'] ?? 0,
+          'version': s['version'] ?? 0
+        };
+      }
+      var cogs = 0;
+      final itemRows = <Map<String, dynamic>>[];
+      if (kind == 'sale') {
+        for (final l in lines) {
+          final s = stock[l['productId']]!;
+          final q = s['qtyMilli'] as int, b = l['baseMilli'] as int;
+          if (q < b)
+            throw StateError(
+                'Không đủ tồn kho: ${products[l['productId']]!['name']}');
+        }
+        for (final l in lines) {
+          final s = stock[l['productId']]!,
+              q = s['qtyMilli'] as int,
+              b = l['baseMilli'] as int,
+              v = s['valueVnd'] as int,
+              c = b == q ? v : (v * b / q).round();
+          s['qtyMilli'] = q - b;
+          s['valueVnd'] = v - c;
+          s['version'] = (s['version'] as int) + 1;
+          cogs += c;
+          itemRows.add({...l, 'cogsVnd': c});
+        }
+        if (discount > gross || paid > gross - discount)
+          throw StateError('Số tiền vượt tổng tiền bán.');
+      } else {
+        if (gross == 0) throw StateError('Tổng nhập phải lớn hơn 0.');
+        var assigned = 0;
+        for (var i = 0; i < lines.length; i++) {
+          final l = lines[i],
+              s = stock[l['productId']]!,
+              part = i == lines.length - 1
+                  ? fee - assigned
+                  : fee * (l['total'] as int) ~/ gross;
+          assigned += part;
+          s['qtyMilli'] = (s['qtyMilli'] as int) + (l['baseMilli'] as int);
+          s['valueVnd'] = (s['valueVnd'] as int) + (l['total'] as int) + part;
+          s['version'] = (s['version'] as int) + 1;
+          itemRows.add({...l, 'allocatedFeeVnd': part});
+        }
+        if (paid > gross + fee) throw StateError('Số tiền trả vượt tổng nhập.');
+      }
+      final due = kind == 'sale' ? gross - discount - paid : gross + fee - paid;
+      for (final i in ids) tx.set(_doc('stock', i), stock[i]!);
+      final oldBalance = _int(bal.data()?['balanceVnd'] ?? 0, 'Công nợ');
+      tx.set(
+          bref,
+          {
+            'balanceVnd': oldBalance + due,
+            'updatedAt': FieldValue.serverTimestamp()
+          },
+          SetOptions(merge: true));
+      final summary = {
+        'grossVnd': gross,
+        'cogsVnd': cogs,
+        'paidVnd': paid,
+        'receivableDelta': kind == 'sale' ? due : 0,
+        'payableDelta': kind == 'purchase' ? due : 0
+      };
+      tx.set(dref, {
+        'kind': kind,
+        'counterpartyId': party,
+        'lines': itemRows,
+        'feeVnd': fee,
+        'discountVnd': discount,
+        'paidVnd': paid,
+        'dueVnd': due,
+        'returnedMilli': <String, int>{},
+        'status': 'posted',
+        'stockVersions': {for (final i in ids) i: stock[i]!['version']},
+        'createdBy': uid,
+        'createdAt': FieldValue.serverTimestamp(),
+        'summary': summary
+      });
+      return {'id': id, 'alreadyPosted': false, ...summary};
+    });
+  }
+
+  static String _jsonReady(Map<String, dynamic> d) =>
+      const JsonEncoder.withIndent('  ').convert(d.map((k, v) => MapEntry(
+          k, v is Timestamp ? v.toDate().toUtc().toIso8601String() : v)));
   static Future<String> exportJson() async {
     final result = <String, dynamic>{
       'schemaVersion': 2,
       'exportedAt': DateTime.now().toUtc().toIso8601String(),
       'householdId': household
     };
-    for (final kind in [
+    for (final name in [
       'products',
       'customers',
       'suppliers',
       'stock',
       'balances',
-      'documents'
+      'documents',
+      'orders',
+      'deliverySchedules',
+      'notifications'
     ]) {
-      final snapshots =
-          await collection(kind).get(const GetOptions(source: Source.server));
-      result[kind] = snapshots.docs
-          .map((d) => {'id': d.id, ..._jsonReady(d.data())})
+      final s =
+          await collection(name).get(const GetOptions(source: Source.server));
+      result[name] = s.docs
+          .map((d) => {
+                'id': d.id,
+                ...d.data().map((k, v) => MapEntry(k,
+                    v is Timestamp ? v.toDate().toUtc().toIso8601String() : v))
+              })
           .toList();
     }
     return const JsonEncoder.withIndent('  ').convert(result);
   }
-
-  static Map<String, dynamic> _jsonReady(Map<String, dynamic> d) =>
-      d.map((k, v) => MapEntry(
-          k,
-          v is Timestamp
-              ? v.toDate().toUtc().toIso8601String()
-              : v is Map
-                  ? _jsonReady(Map<String, dynamic>.from(v))
-                  : v));
 }
 
 extension BookkeepingOperations on FamilyApi {
-  static Future<Map<String, dynamic>> settle(
-      Map<String, dynamic> payload) async {
-    final r = await FirebaseFunctions.instance
-        .httpsCallable('settleDocument')
-        .call(payload);
-    return Map<String, dynamic>.from(r.data as Map);
-  }
-
+  static Future<Map<String, dynamic>> settle(Map<String, dynamic> payload) =>
+      FamilyApi._postLedger({...payload, 'paidVnd': payload['amountVnd']});
   static Future<Map<String, dynamic>> returnSale(
       Map<String, dynamic> payload) async {
-    final r = await FirebaseFunctions.instance
-        .httpsCallable('returnSale')
-        .call(payload);
-    return Map<String, dynamic>.from(r.data as Map);
+    throw StateError(
+        'Hoàn hàng trực tiếp đang được nâng cấp. Hãy lập điều chỉnh thủ công để tránh sai công nợ.');
   }
 }
 
 extension CancelPurchaseOperation on FamilyApi {
   static Future<Map<String, dynamic>> cancelPurchase(
       Map<String, dynamic> payload) async {
-    final r = await FirebaseFunctions.instance
-        .httpsCallable('cancelPurchase')
-        .call(payload);
-    return Map<String, dynamic>.from(r.data as Map);
+    throw StateError(
+        'Hủy phiếu nhập đã ghi sổ cần xử lý đối soát an toàn; chức năng này hiện tạm khóa.');
   }
 }
-

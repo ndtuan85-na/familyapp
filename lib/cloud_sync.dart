@@ -40,12 +40,14 @@ class CloudSync {
 
   Future<void> login(String email, String password) async {
     if (!ready) throw StateError('Chưa cấu hình Firebase. Xem README.');
-    final credential = await FirebaseAuth.instance.signInWithEmailAndPassword(email: email, password: password);
+    final credential = await FirebaseAuth.instance
+        .signInWithEmailAndPassword(email: email, password: password);
     await _attachMember(credential.user!.uid);
   }
 
   Future<void> _attachMember(String uid) async {
-    final member = await FirebaseFirestore.instance.collection('members').doc(uid).get();
+    final member =
+        await FirebaseFirestore.instance.collection('members').doc(uid).get();
     final hid = member.data()?['householdId'];
     if (hid is! String || hid.isEmpty) {
       await FirebaseAuth.instance.signOut();
@@ -53,27 +55,36 @@ class CloudSync {
     }
     householdId = hid;
     await _subscription?.cancel();
-    _subscription = FirebaseFirestore.instance.collection('households').doc(hid).collection('entries').snapshots().listen((snapshot) async {
+    _subscription = FirebaseFirestore.instance
+        .collection('households')
+        .doc(hid)
+        .collection('entries')
+        .snapshots()
+        .listen((snapshot) async {
       for (final change in snapshot.docChanges) {
         if (change.type == DocumentChangeType.removed) continue;
         final data = change.doc.data();
         if (data == null) continue;
         try {
-          await Store.instance.acceptRemote(Entry(data['id'] as String, data['kind'] as String, data['created_at'] as String, Map<String, dynamic>.from(data['payload'] as Map)));
-        } catch (_) { /* Dữ liệu lỗi được bỏ qua, không phá bản ghi khác. */ }
+          await Store.instance.acceptRemote(Entry(
+              data['id'] as String,
+              data['kind'] as String,
+              data['created_at'] as String,
+              Map<String, dynamic>.from(data['payload'] as Map)));
+        } catch (_) {/* Dữ liệu lỗi được bỏ qua, không phá bản ghi khác. */}
       }
     });
-    // v0.2: KHÔNG tự đẩy outbox v0.1 lên Firestore; nghiệp vụ phải qua Cloud Functions.
+    // Sổ v0.2 ghi trực tiếp vào các collection Firestore trong FamilyApi.
   }
 
   Future<int> sync() async {
     // Sổ tài chính 0.2 được đọc qua Firestore snapshots; tránh đẩy phiếu local không kiểm soát.
     return 0;
   }
+
   Future<void> logout() async {
     await _subscription?.cancel();
     householdId = null;
     if (ready) await FirebaseAuth.instance.signOut();
   }
 }
-

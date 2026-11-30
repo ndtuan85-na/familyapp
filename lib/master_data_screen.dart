@@ -108,13 +108,28 @@ class _MasterDataScreenState extends State<MasterDataScreen> {
       builder: (dialogContext) => AlertDialog(
         title: const Text('Thêm hải sản'),
         content: Column(mainAxisSize: MainAxisSize.min, children: [
-          TextField(controller: name, autofocus: true, decoration: const InputDecoration(labelText: 'Tên hải sản *')),
-          TextField(controller: category, decoration: const InputDecoration(labelText: 'Nhóm')),
-          TextField(controller: unit, decoration: const InputDecoration(labelText: 'Đơn vị chuẩn')),
+          TextField(
+              controller: name,
+              autofocus: true,
+              decoration: const InputDecoration(labelText: 'Tên hải sản *')),
+          TextField(
+              controller: category,
+              decoration: const InputDecoration(labelText: 'Nhóm')),
+          TextField(
+              controller: unit,
+              decoration: const InputDecoration(labelText: 'Đơn vị chuẩn')),
         ]),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(dialogContext), child: const Text('Hủy')),
-          FilledButton(onPressed: () => Navigator.pop(dialogContext, {'name': name.text.trim(), 'category': category.text.trim(), 'unit': unit.text.trim()}), child: const Text('Lưu')),
+          TextButton(
+              onPressed: () => Navigator.pop(dialogContext),
+              child: const Text('Hủy')),
+          FilledButton(
+              onPressed: () => Navigator.pop(dialogContext, {
+                    'name': name.text.trim(),
+                    'category': category.text.trim(),
+                    'unit': unit.text.trim()
+                  }),
+              child: const Text('Lưu')),
         ],
       ),
     );
@@ -130,7 +145,8 @@ class _MasterDataScreenState extends State<MasterDataScreen> {
     try {
       await FamilyApi.master('products', const Uuid().v4(), {
         'name': result['name'],
-        'category': result['category']!.isEmpty ? 'Hải sản' : result['category'],
+        'category':
+            result['category']!.isEmpty ? 'Hải sản' : result['category'],
         'baseUnit': result['unit']!.isEmpty ? 'kg' : result['unit'],
         'units': <String, dynamic>{},
       });
@@ -157,11 +173,9 @@ class _MasterDataScreenState extends State<MasterDataScreen> {
 
   String _callableHelp(Object error, String prefix) {
     final text = error.toString();
-    if (text.contains('permission-denied') || text.contains('PERMISSION_DENIED')) {
+    if (text.contains('permission-denied') ||
+        text.contains('PERMISSION_DENIED')) {
       return '$prefix: tài khoản chưa được cấp quyền vào hộ gia đình trong Firebase. Kiểm tra thành viên hộ và đăng nhập lại.';
-    }
-    if (text.contains('not-found') || text.contains('NOT_FOUND')) {
-      return '$prefix: máy chủ chưa được triển khai các hàm Firebase (upsertMaster/seedCatalog). Cần triển khai Cloud Functions cho dự án seafood-38304.';
     }
     return '$prefix: $text';
   }
@@ -178,10 +192,16 @@ class _MasterDataScreenState extends State<MasterDataScreen> {
     return Scaffold(
       appBar: AppBar(title: const Text('Danh mục & đối tác')),
       floatingActionButton: FloatingActionButton.extended(
-              onPressed: busy ? null : (tab == 0 ? addProduct : addParty),
-              icon: Icon(tab == 0 ? Icons.set_meal_outlined : Icons.person_add_alt_1_outlined),
-              label: Text(tab == 0 ? 'Thêm hải sản' : tab == 1 ? 'Thêm khách' : 'Thêm nhà cung cấp'),
-            ),
+        onPressed: busy ? null : (tab == 0 ? addProduct : addParty),
+        icon: Icon(tab == 0
+            ? Icons.set_meal_outlined
+            : Icons.person_add_alt_1_outlined),
+        label: Text(tab == 0
+            ? 'Thêm hải sản'
+            : tab == 1
+                ? 'Thêm khách'
+                : 'Thêm nhà cung cấp'),
+      ),
       body: Column(children: [
         Padding(
             padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
@@ -277,4 +297,3 @@ class _MasterDataScreenState extends State<MasterDataScreen> {
     );
   }
 }
-

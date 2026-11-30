@@ -97,7 +97,7 @@ class _BookkeepingState extends State<BookkeepingScreen> {
       } catch (_) {}
       var detail = '$e';
       if (detail.contains('not-found') || detail.contains('NOT_FOUND')) {
-        detail = 'Cloud Functions của Firebase chưa được triển khai. Cần triển khai backend functions/ lên dự án seafood-38304 trước khi ghi phiếu.';
+        detail = 'Không tìm thấy dữ liệu cần thiết. Kiểm tra lại danh mục và khách hàng/nhà cung cấp.';
       } else if (detail.contains('permission-denied') || detail.contains('PERMISSION_DENIED')) {
         detail = 'Tài khoản chưa có quyền hộ gia đình hoặc Firestore Rules chưa được Publish đúng bản.';
       }

@@ -51,15 +51,15 @@ Tên package đề xuất: `com.example.seafood_family_app`; cần đổi sang a
 ### Dùng danh mục trực tuyến
 
 - Sau khi đăng nhập, trang Tổng quan có các nút **Hải sản**, **Khách hàng**, **Nhà cung cấp**, **Công nợ & thu/trả** và **Lập phiếu nhập/bán**.
-- Trong mục **Hải sản**, bấm **Nạp danh mục** để nhập 81 mặt hàng Quỳnh Lưu từ tệp CSV có sẵn; mặt hàng đã tồn tại được giữ nguyên. Có thể tự thêm hải sản, khách hàng và nhà cung cấp.
+- Trong mục **Hải sản**, bấm **Nạp danh mục** để nhập 81 mặt hàng Quỳnh Lưu từ tệp JSON có trong ứng dụng; mặt hàng đã tồn tại được giữ nguyên. Có thể tự thêm hải sản, khách hàng và nhà cung cấp.
 - Những bản ghi này nằm dưới `households/{householdId}/products`, `customers` và `suppliers`. `members/{uid}` chỉ cấp quyền cho thành viên và không phải nơi lưu danh mục.
-- Sau khi thay đổi `firestore.rules`, phải sao chép rules mới lên Firebase Console → Firestore Database → Rules và bấm **Publish**. Rules chỉ cho thành viên tạo dữ liệu danh mục; kho, chứng từ và số dư vẫn chỉ được ghi qua máy chủ.
+- Sau khi thay đổi `firestore.rules`, phải sao chép rules mới lên Firebase Console → Firestore Database → Rules và bấm **Publish**. Rules chỉ cho tài khoản có document `members/{uid}` truy cập đúng household; dữ liệu kinh doanh được ghi trực tiếp bởi ứng dụng.
 
 ### Nhập/bán và thu/trả tiền trực tuyến
 
-Phiếu nhập và xuất hỗ trợ nhiều mặt hàng. Phiếu mới được tạo ở trạng thái **Chờ xác nhận** và có ngày giờ dự kiến; phiếu chưa xác nhận chưa làm thay đổi tồn kho/công nợ. Khi xác nhận, hệ thống mới ghi sổ giao dịch, cập nhật kho và số dư. Có thể lọc theo nhập/xuất và trạng thái, chọn nhiều phiếu rồi xác nhận cùng lúc. Hộ gia đình nhận tin mới trong hộp thư ứng dụng; hệ thống tạo nhắc khi còn 30 phút đến lịch hoặc đã quá giờ.
+Phiếu nhập và xuất hỗ trợ nhiều mặt hàng. Phiếu mới được tạo ở trạng thái **Chờ xác nhận** và có ngày giờ dự kiến; phiếu chưa xác nhận chưa làm thay đổi tồn kho/công nợ. Khi xác nhận, hệ thống mới ghi sổ giao dịch, cập nhật kho và số dư. Có thể lọc theo nhập/xuất và trạng thái, chọn nhiều phiếu rồi xác nhận cùng lúc. Hộ gia đình nhận tin mới trong hộp thư ứng dụng; lịch giao có thể chọn nhiều khách cùng lúc.
 
-Các thao tác dùng Cloud Functions để tính tồn kho và công nợ an toàn theo giao dịch. Mã nguồn Functions nằm trong `functions/` và phải được triển khai lên dự án Firebase để phiếu, thông báo và nhắc lịch hoạt động. Scheduled Functions cần Cloud Scheduler; triển khai Cloud Functions/Scheduler yêu cầu dự án Firebase bật gói Blaze và liên kết tài khoản thanh toán. Nếu chưa triển khai Functions, giao diện web vẫn mở được nhưng không thể tạo/xác nhận phiếu trực tuyến hay nhận thông báo liên tài khoản.
+Danh mục, phiếu nhập/xuất, tồn kho, công nợ, thu/trả, lịch giao và hộp thư thông báo dùng Firestore trực tiếp; không cần triển khai Cloud Functions hoặc bật gói Blaze. Khi mở màn hình lịch giao, ứng dụng kiểm tra lịch sắp đến/quá giờ và ghi thông báo vào Firestore để thành viên thấy trong hộp thư. Nhắc giờ không chạy nền khi tất cả thiết bị đóng ứng dụng; Firebase Spark không cung cấp Scheduled Functions.
 
 **Quan trọng**: Firestore rules cấm UPDATE/DELETE, còn ứng dụng chỉ tạo bản ghi mới UUID — phù hợp giai đoạn đầu. Nếu người dùng muốn sửa/hủy chứng từ, cần thiết kế sự kiện điều chỉnh và nghiệp vụ bù trừ. Không được sửa thẳng chứng từ.
 
