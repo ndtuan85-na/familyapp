@@ -43,7 +43,7 @@ class FamilyApi {
       final base = numerator ~/ 1000;
       final unit = _text(line['unit'], 'Đơn vị', max: 30);
       final price = _int(line['unitPrice'], 'Đơn giá');
-      rows.add({
+      final normalized = <String, dynamic>{
         'productId': productId,
         'quantityMilli': q,
         'factorMilli': factor,
@@ -51,7 +51,12 @@ class FamilyApi {
         'unit': unit,
         'unitPrice': price,
         'total': (price * q / 1000).round()
-      });
+      };
+      if (line['salePriceVnd'] != null) {
+        normalized['salePriceVnd'] =
+            _int(line['salePriceVnd'], 'Giá bán sau nhập');
+      }
+      rows.add(normalized);
     }
     return {'lines': rows};
   }
@@ -80,14 +85,33 @@ class FamilyApi {
     if (!RegExp(r'^[A-Za-z0-9_-]{8,100}$').hasMatch(id) ||
         !['purchase', 'sale'].contains(kind))
       throw StateError('Mã hoặc loại phiếu không hợp lệ.');
-    final partyId = _text(payload['counterpartyId'],
-        kind == 'purchase' ? 'Nhà cung cấp' : 'Khách hàng',
-        max: 100);
     final partyKind = kind == 'purchase' ? 'suppliers' : 'customers';
-    final party = await _doc(partyKind, partyId).get();
-    if (!party.exists)
-      throw StateError(
-          'Không tìm thấy ${kind == 'purchase' ? 'nhà cung cấp' : 'khách hàng'}.');
+    final newParty = payload['newCounterparty'] is Map
+        ? Map<String, dynamic>.from(payload['newCounterparty'] as Map)
+        : null;
+    final requestedPartyId = '${payload['counterpartyId'] ?? ''}'.trim();
+    late final String partyId;
+    late final String partyName;
+    if (requestedPartyId.isNotEmpty) {
+      partyId = _text(requestedPartyId, 'Khách hàng/nhà cung cấp', max: 100);
+      final party = await _doc(partyKind, partyId).get();
+      if (!party.exists) {
+        throw StateError(
+            'Không tìm thấy ${kind == 'purchase' ? 'nhà cung cấp' : 'khách hàng'}.');
+      }
+      partyName = '${party.data()?['name'] ?? ''}';
+    } else if (kind == 'sale' && newParty != null) {
+      partyId =
+          _text(payload['newCounterpartyId'], 'Mã khách hàng mới', max: 100);
+      partyName = _text(newParty['name'], 'Tên khách hàng', max: 120);
+      newParty['name'] = partyName;
+      newParty['phone'] = '${newParty['phone'] ?? ''}'.trim();
+    } else {
+      throw StateError(kind == 'purchase'
+          ? 'Hãy chọn nhà cung cấp.'
+          : 'Hãy chọn khách đã mua hoặc thêm khách mới.');
+    }
+    final partyRef = _doc(partyKind, partyId);
     final lines = _normalizeLines(payload['lines'])['lines']
         as List<Map<String, dynamic>>;
     final products = <String, Map<String, dynamic>>{};
@@ -114,6 +138,21 @@ class FamilyApi {
           throw StateError('Mã phiếu đã được sử dụng.');
         return {'id': id, 'status': existing.data()?['status']};
       }
+      final partySnap = await tx.get(partyRef);
+      if (!partySnap.exists) {
+        if (newParty == null || kind != 'sale') {
+          throw StateError(
+              'Khách hàng/nhà cung cấp vừa chọn không còn tồn tại.');
+        }
+        tx.set(partyRef, {
+          'name': partyName,
+          'phone': newParty['phone'],
+          'address': '${newParty['address'] ?? ''}',
+          'createdAt': FieldValue.serverTimestamp(),
+          'createdBy': uid,
+        });
+      }
+      final savedPartyName = '${partySnap.data()?['name'] ?? partyName}';
       final names = {for (final e in products.entries) e.key: e.value['name']};
       final cooked = lines
           .map((l) => {...l, 'productName': names[l['productId']]})
@@ -121,7 +160,7 @@ class FamilyApi {
       tx.set(ref, {
         'kind': kind,
         'counterpartyId': partyId,
-        'counterpartyName': party.data()?['name'] ?? '',
+        'counterpartyName': savedPartyName,
         'lines': cooked,
         'paidVnd': paid,
         'feeVnd': fee,
@@ -139,7 +178,7 @@ class FamilyApi {
           notice,
           _notice(
               kind == 'purchase' ? 'Phiếu chờ nhập mới' : 'Đơn chờ xuất mới',
-              '${party.data()?['name'] ?? ''}: $gross đ · dự kiến ${at.toLocal()}',
+              '$savedPartyName: $gross đ · dự kiến ${at.toLocal()}',
               'orderCreated',
               id));
       return {'id': id, 'status': 'pending'};
@@ -246,6 +285,28 @@ class FamilyApi {
       final newBalance = oldBalance + due;
       if (newBalance < 0) throw StateError('Công nợ không hợp lệ.');
       for (final id in productIds) tx.set(_doc('stock', id), stock[id]!);
+      // A confirmed purchase establishes the current sale price and last buy cost.
+      // Keep all transaction reads above this point to satisfy Firestore transactions.
+      if (kind == 'purchase') {
+        final productUpdates = <String, Map<String, dynamic>>{};
+        for (final line in lines) {
+          final productId = '${line['productId']}';
+          final factor = line['factorMilli'] as int;
+          final baseUnitCost =
+              ((line['unitPrice'] as int) * 1000 / factor).round();
+          final update = productUpdates.putIfAbsent(productId, () => {});
+          update['lastPurchaseVnd'] = baseUnitCost;
+          final salePrice = line['salePriceVnd'];
+          if (salePrice is int && salePrice > 0)
+            update['retailVnd'] = salePrice;
+        }
+        for (final entry in productUpdates.entries) {
+          if (entry.value.isNotEmpty) {
+            tx.set(_doc('products', entry.key), entry.value,
+                SetOptions(merge: true));
+          }
+        }
+      }
       tx.set(
           balanceRef,
           {'balanceVnd': newBalance, 'updatedAt': FieldValue.serverTimestamp()},
