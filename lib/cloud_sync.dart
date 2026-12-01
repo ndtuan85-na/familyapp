@@ -15,6 +15,9 @@ class CloudSync {
   String? initializationError;
   String? sessionRestoreError;
   String? householdId;
+  User? _authUser;
+  StreamSubscription<User?>? _authSubscription;
+  User? get currentUser => _authUser;
   StreamSubscription<QuerySnapshot<Map<String, dynamic>>>? _subscription;
   final List<StreamSubscription<QuerySnapshot<Map<String, dynamic>>>>
       _cacheSubscriptions = [];
@@ -37,8 +40,12 @@ class CloudSync {
       initializationError = null;
       sessionRestoreError = null;
       try {
-        final user = FirebaseAuth.instance.currentUser ??
-            await FirebaseAuth.instance.authStateChanges().first;
+        final auth = FirebaseAuth.instance;
+        _authSubscription ??= auth.authStateChanges().listen((user) {
+          _authUser = user;
+        });
+        final user = await auth.authStateChanges().first;
+        _authUser = user;
         if (user != null) {
           try {
             await _attachMember(user.uid);
@@ -74,6 +81,7 @@ class CloudSync {
       sessionRestoreError = null;
       final credential = await FirebaseAuth.instance
           .signInWithEmailAndPassword(email: email, password: password);
+      _authUser = credential.user;
       await _attachMember(credential.user!.uid);
     } on FirebaseAuthException catch (e) {
       if (e.code == 'unauthorized-domain') {
@@ -156,7 +164,7 @@ class CloudSync {
 
   Future<bool> queueAndSync(String type, Map<String, dynamic> payload,
       {required String id}) async {
-    final user = FirebaseAuth.instance.currentUser;
+    final user = _authUser;
     final hid = householdId;
     if (user == null || hid == null) {
       throw StateError(
@@ -177,7 +185,7 @@ class CloudSync {
     if (!['confirmOrder', 'cancelOrder'].contains(type)) {
       throw ArgumentError('Thao tác phiếu không hợp lệ.');
     }
-    final user = FirebaseAuth.instance.currentUser;
+    final user = _authUser;
     final hid = householdId;
     if (user == null || hid == null) {
       throw StateError(
@@ -204,7 +212,7 @@ class CloudSync {
   }
 
   Future<int> sync() async {
-    final user = FirebaseAuth.instance.currentUser;
+    final user = _authUser;
     final hid = householdId;
     if (!ready || user == null || hid == null || syncing) return 0;
     syncing = true;
@@ -291,9 +299,12 @@ class CloudSync {
       await subscription.cancel();
     }
     _cacheSubscriptions.clear();
-    final uid = FirebaseAuth.instance.currentUser?.uid;
+    final uid = _authUser?.uid;
     if (uid != null) await Store.instance.clearSyncContext(uid);
     householdId = null;
     if (ready) await FirebaseAuth.instance.signOut();
+    _authUser = null;
+    await _authSubscription?.cancel();
+    _authSubscription = null;
   }
 }

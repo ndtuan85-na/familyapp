@@ -1,6 +1,5 @@
 import 'dart:convert';
 import 'package:cloud_firestore/cloud_firestore.dart';
-import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/services.dart';
 import 'cloud_sync.dart';
 
@@ -9,7 +8,7 @@ class FamilyApi {
       CloudSync.instance.householdId ??
       (throw StateError('Đăng nhập tài khoản gia đình trước.'));
   static String get uid =>
-      FirebaseAuth.instance.currentUser?.uid ??
+      CloudSync.instance.currentUser?.uid ??
       (throw StateError('Phiên đăng nhập đã hết. Hãy đăng nhập lại.'));
   static FirebaseFirestore get db => FirebaseFirestore.instance;
   static CollectionReference<Map<String, dynamic>> collection(String name) =>

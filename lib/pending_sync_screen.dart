@@ -1,4 +1,3 @@
-import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 
@@ -16,7 +15,7 @@ class _PendingSyncScreenState extends State<PendingSyncScreen> {
   bool retrying = false;
 
   Future<List<PendingOperation>> _allPending() async {
-    final user = FirebaseAuth.instance.currentUser;
+    final user = CloudSync.instance.currentUser;
     final householdId = CloudSync.instance.householdId;
     final current = await Store.instance.pendingOperations(
       uid: user?.uid,

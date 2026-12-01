@@ -1,5 +1,4 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
-import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'cloud_sync.dart';
@@ -304,7 +303,7 @@ class InboxButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final household = CloudSync.instance.householdId;
-    final uid = FirebaseAuth.instance.currentUser?.uid;
+    final uid = CloudSync.instance.currentUser?.uid;
     final button = IconButton(
         tooltip: 'Thông báo gia đình',
         onPressed: () => Navigator.push(context,
@@ -340,7 +339,7 @@ class NotificationInboxScreen extends StatelessWidget {
   const NotificationInboxScreen({super.key});
   @override
   Widget build(BuildContext context) {
-    final uid = FirebaseAuth.instance.currentUser?.uid;
+    final uid = CloudSync.instance.currentUser?.uid;
     if (uid == null || CloudSync.instance.householdId == null)
       return const Scaffold(
           body: Center(child: Text('Đăng nhập để xem thông báo.')));
