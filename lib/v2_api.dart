@@ -185,6 +185,49 @@ class FamilyApi {
     });
   }
 
+  static Future<Map<String, dynamic>> createExpense(
+      Map<String, dynamic> payload) async {
+    final id = _text(payload['idempotencyKey'], 'Mã chi phí', max: 100);
+    if (!RegExp(r'^[A-Za-z0-9_-]{8,100}$').hasMatch(id)) {
+      throw StateError('Mã chi phí không hợp lệ.');
+    }
+    final category = _text(payload['category'], 'Loại chi phí', max: 80);
+    final amount = _int(payload['amountVnd'], 'Số tiền', min: 1);
+    final periodType = _text(payload['periodType'], 'Kỳ áp dụng', max: 10);
+    final periodKey =
+        _text(payload['periodKey'], 'Ngày/tháng áp dụng', max: 10);
+    final validKey = periodType == 'day'
+        ? RegExp(r'^\d{4}-\d{2}-\d{2}$').hasMatch(periodKey)
+        : periodType == 'month' && RegExp(r'^\d{4}-\d{2}$').hasMatch(periodKey);
+    if (!validKey) throw StateError('Ngày hoặc tháng áp dụng không hợp lệ.');
+    final ref = _doc('documents', id);
+    final notice = _doc('notifications', '${id}_created');
+    return db.runTransaction((tx) async {
+      final existing = await tx.get(ref);
+      if (existing.exists) return {'id': id, 'alreadySaved': true};
+      tx.set(ref, {
+        'kind': 'expense',
+        'category': category,
+        'amountVnd': amount,
+        'periodType': periodType,
+        'periodKey': periodKey,
+        'note': '${payload['note'] ?? ''}'.trim(),
+        'status': 'posted',
+        'createdAt': FieldValue.serverTimestamp(),
+        'createdBy': uid,
+      });
+      tx.set(
+          notice,
+          _notice(
+            'Đã ghi nhận chi phí',
+            '$category · $amount đ · ${periodType == 'month' ? 'tháng' : 'ngày'} $periodKey',
+            'expenseRecorded',
+            id,
+          ));
+      return {'id': id, 'alreadySaved': false};
+    });
+  }
+
   static Future<Map<String, dynamic>> confirmOrder(String orderId) async {
     final orderRef = _doc('orders', orderId);
     return db.runTransaction((tx) async {

@@ -5,6 +5,7 @@ import 'master_data_screen.dart';
 import 'balance_screen.dart';
 import 'order_management_screen.dart';
 import 'delivery_planner_screen.dart';
+import 'expense_management_screen.dart';
 import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:intl/intl.dart';
@@ -106,6 +107,7 @@ class _HomeState extends State<HomeScreen> {
                   _onlineAction('Nhà cung cấp', Icons.storefront_outlined, () => openMasterData(2)),
                   _onlineAction('Công nợ & thu/trả', Icons.account_balance_wallet_outlined, () => Navigator.push(context, MaterialPageRoute(builder: (_) => const BalanceScreen()))),
                   _onlineAction('Theo dõi phiếu nhập/xuất', Icons.fact_check_outlined, () => Navigator.push(context, MaterialPageRoute(builder: (_) => const OrderManagementScreen()))),
+                  _onlineAction('Chi phí & lợi nhuận', Icons.query_stats_outlined, () => Navigator.push(context, MaterialPageRoute(builder: (_) => const ExpenseManagementScreen()))),
                   _onlineAction('Lập phiếu nhập/bán', Icons.add_shopping_cart, () => Navigator.push(context, MaterialPageRoute(builder: (_) => const BookkeepingScreen())), primary: true),
                 ],
               );
@@ -132,7 +134,7 @@ class _HomeState extends State<HomeScreen> {
       _tile('Giá trị tồn kho ước tính', vnd(all.stockValue), Icons.inventory_2_outlined, tint: const Color(0xffe5f2f4)),
       const SizedBox(height: 8),
       FilledButton.tonal(onPressed: () => Navigator.push(context,MaterialPageRoute(builder: (_)=>const CloudDataScreen())), child: const Text('Mở sổ chứng từ trực tuyến')),
-      OutlinedButton(onPressed: () => showInput('expense'), child: const Text('Ghi nhận chi phí')),
+      OutlinedButton(onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const ExpenseManagementScreen())), child: const Text('Chi phí & lợi nhuận')),
     ]);
   }
 
@@ -194,11 +196,23 @@ class _HomeState extends State<HomeScreen> {
         final today = DateTime.now();
         var revenue = 0;
         var profit = 0;
+        var todayExpenses = 0;
         for (final doc in docs.data!.docs) {
           final row = doc.data();
+          if (row['status'] != 'posted') continue;
+          if (row['kind'] == 'expense') {
+            final amount = (row['amountVnd'] as num?)?.toInt() ?? 0;
+            final key = '${row['periodKey'] ?? ''}';
+            if (row['periodType'] == 'day' && key == DateFormat('yyyy-MM-dd').format(today)) {
+              todayExpenses += amount;
+            } else if (row['periodType'] == 'month' && key == DateFormat('yyyy-MM').format(today)) {
+              todayExpenses += (amount / DateTime(today.year, today.month + 1, 0).day).round();
+            }
+            continue;
+          }
           final stamp = row['createdAt'];
           final date = stamp is Timestamp ? stamp.toDate().toLocal() : null;
-          if (date == null || date.year != today.year || date.month != today.month || date.day != today.day || row['status'] != 'posted') continue;
+          if (date == null || date.year != today.year || date.month != today.month || date.day != today.day) continue;
           final summary = row['summary'] as Map?;
           final lines = (row['lines'] as List?) ?? const [];
           if (row['kind'] == 'sale') {
@@ -213,6 +227,7 @@ class _HomeState extends State<HomeScreen> {
             profit += (row['cogsReversedVnd'] as num?)?.toInt() ?? 0;
           }
         }
+        profit -= todayExpenses;
         return StreamBuilder(
           stream: FirebaseFirestore.instance
               .collection('households')
@@ -236,6 +251,7 @@ class _HomeState extends State<HomeScreen> {
                   const SizedBox(height: 8),
                   Wrap(spacing: 20, runSpacing: 8, children: [
                     _onlineMetric('Bán thuần', revenue),
+                    _onlineMetric('Chi phí', todayExpenses),
                     _onlineMetric('Lợi nhuận tạm tính', profit),
                     _onlineMetric('Khách còn nợ', customerDebt),
                     _onlineMetric('Nợ nhà cung cấp', supplierDebt),
@@ -293,7 +309,7 @@ class _HomeState extends State<HomeScreen> {
       OutlinedButton(onPressed: ()=>Navigator.push(context,MaterialPageRoute(builder: (_)=>const CloudDataScreen())), child: const Text('Phiếu bán/nhập nhiều dòng')),
       OutlinedButton(onPressed: ()=>Navigator.push(context,MaterialPageRoute(builder: (_)=>const CloudDataScreen())), child: const Text('Sổ chung')),
       OutlinedButton(onPressed: ()=>Navigator.push(context,MaterialPageRoute(builder: (_)=>const CloudDataScreen())), child: const Text('Giao dịch trực tuyến')),
-      OutlinedButton(onPressed: ()=>showInput('expense'), child: const Text('Chi phí')),
+      OutlinedButton(onPressed: ()=>Navigator.push(context,MaterialPageRoute(builder: (_)=>const ExpenseManagementScreen())), child: const Text('Chi phí & lợi nhuận')),
     ])),
     for (final e in entries.where((e) => ['purchase','sale','payment','expense'].contains(e.kind))) ListTile(
       leading: Icon({'purchase':Icons.move_to_inbox,'sale':Icons.shopping_bag,'payment':Icons.payments,'expense':Icons.money_off}[e.kind]),
