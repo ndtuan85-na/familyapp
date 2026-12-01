@@ -12,6 +12,7 @@ class CloudSync {
   CloudSync._();
   static final instance = CloudSync._();
   bool ready = false;
+  String? initializationError;
   String? householdId;
   StreamSubscription<QuerySnapshot<Map<String, dynamic>>>? _subscription;
   final List<StreamSubscription<QuerySnapshot<Map<String, dynamic>>>>
@@ -23,13 +24,16 @@ class CloudSync {
 
   Future<String?> initialize() async {
     try {
-      if (kIsWeb) {
-        await Firebase.initializeApp(options: DefaultFirebaseOptions.web);
-      } else {
-        // Android keeps using its native Firebase configuration when one is added.
-        await Firebase.initializeApp();
+      if (Firebase.apps.isEmpty) {
+        if (kIsWeb) {
+          await Firebase.initializeApp(options: DefaultFirebaseOptions.web);
+        } else {
+          // Android keeps using its native Firebase configuration when one is added.
+          await Firebase.initializeApp();
+        }
       }
       ready = true;
+      initializationError = null;
       final user = FirebaseAuth.instance.currentUser ??
           await FirebaseAuth.instance.authStateChanges().first;
       if (user != null) {
@@ -44,15 +48,32 @@ class CloudSync {
       return null;
     } catch (e) {
       ready = false;
+      initializationError = '$e';
       return 'Chưa cấu hình Firebase: $e';
     }
   }
 
   Future<void> login(String email, String password) async {
-    if (!ready) throw StateError('Chưa cấu hình Firebase. Xem README.');
-    final credential = await FirebaseAuth.instance
-        .signInWithEmailAndPassword(email: email, password: password);
-    await _attachMember(credential.user!.uid);
+    if (!ready) {
+      final error = initializationError ?? 'Chưa khởi tạo Firebase.';
+      if (error.contains('api-key-not-valid') ||
+          error.contains('API key not valid')) {
+        throw StateError(
+            'Firebase từ chối API key. Kiểm tra Web API key trong Firebase Console → Project settings → General.');
+      }
+      throw StateError('Firebase chưa khởi tạo được: $error');
+    }
+    try {
+      final credential = await FirebaseAuth.instance
+          .signInWithEmailAndPassword(email: email, password: password);
+      await _attachMember(credential.user!.uid);
+    } on FirebaseAuthException catch (e) {
+      if (e.code == 'unauthorized-domain') {
+        throw StateError(
+            'Tên miền hiện tại chưa được cấp phép. Firebase Console → Authentication → Settings → Authorized domains, thêm ndtuan85-na.github.io.');
+      }
+      rethrow;
+    }
   }
 
   Future<void> _attachMember(String uid) async {

@@ -332,7 +332,14 @@ class _HomeState extends State<HomeScreen> {
     var signingIn = false;
     await showDialog<void>(context: context, builder: (dialogContext) => StatefulBuilder(
       builder: (context, setDialogState) => AlertDialog(title: const Text('Đồng bộ gia đình'), content: Column(mainAxisSize: MainAxisSize.min, children: [
-        Text(CloudSync.instance.ready ? 'Đăng nhập tài khoản đã được quản trị viên cấp quyền.' : 'Chưa cấu hình Firebase. Ứng dụng vẫn dùng offline được.'),
+        Text(CloudSync.instance.ready
+            ? 'Đăng nhập tài khoản đã được quản trị viên cấp quyền.'
+            : 'Firebase chưa khởi tạo được. Ứng dụng vẫn dùng offline được.\n${CloudSync.instance.initializationError ?? 'Chưa có thông tin lỗi; hãy tải lại ứng dụng.'}',
+          style: TextStyle(
+            color: CloudSync.instance.ready ? null : Theme.of(context).colorScheme.error,
+            fontSize: 13,
+          ),
+        ),
         TextField(controller: email, keyboardType: TextInputType.emailAddress, decoration: const InputDecoration(labelText: 'Email')),
         TextField(controller: password, obscureText: obscure, decoration: InputDecoration(labelText: 'Mật khẩu', suffixIcon: IconButton(icon: Icon(obscure ? Icons.visibility_outlined : Icons.visibility_off_outlined), onPressed: () => setDialogState(() => obscure = !obscure)))),
         CheckboxListTile(contentPadding: EdgeInsets.zero, value: remember, onChanged: (value) => setDialogState(() => remember = value ?? false), title: const Text('Ghi nhớ email và mật khẩu'), subtitle: const Text('Chỉ lưu trên thiết bị/trình duyệt này.'), controlAffinity: ListTileControlAffinity.leading),
