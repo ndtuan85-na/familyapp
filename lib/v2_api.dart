@@ -664,7 +664,8 @@ class FamilyApi {
     if (!['purchase', 'sale', 'collect', 'paySupplier'].contains(kind))
       throw StateError('Loại phiếu không hợp lệ.');
     final id = _text(payload['idempotencyKey'], 'Mã phiếu', max: 100);
-    final party = '${payload['counterpartyId'] ?? ''}';
+    final party =
+        _text(payload['counterpartyId'], 'Khách hàng/nhà cung cấp', max: 100);
     final paid =
         _int(payload['paidVnd'] ?? payload['amountVnd'] ?? 0, 'Số tiền');
     final fee = _int(payload['feeVnd'] ?? 0, 'Chi phí'),
@@ -672,20 +673,37 @@ class FamilyApi {
     if (kind == 'collect' || kind == 'paySupplier') {
       final existingRef = _doc('documents', id),
           balRef = _doc('balances',
-              '${kind == 'collect' ? 'customer' : 'supplier'}_$party');
+              '${kind == 'collect' ? 'customer' : 'supplier'}_$party'),
+          partyRef = _doc(kind == 'collect' ? 'customers' : 'suppliers', party),
+          noticeRef = _doc('notifications', '${id}_created');
       final allocations = (payload['allocations'] as List? ?? []).cast<Map>();
       if (allocations.isEmpty)
         throw StateError('Không có phiếu công nợ để phân bổ.');
+      final allocationIds = allocations.map((a) => '${a['id']}').toSet();
+      if (allocationIds.length != allocations.length)
+        throw StateError('Một phiếu công nợ bị chọn lặp lại.');
+      final generatedNo =
+          '${kind == 'collect' ? 'PT' : 'PC'}-${id.substring(0, id.length < 8 ? id.length : 8).toUpperCase()}';
+      final receiptNo =
+          _text(payload['receiptNo'] ?? generatedNo, 'Số phiếu', max: 40);
+      final method = _text(
+          payload['paymentMethod'] ?? 'Tiền mặt', 'Hình thức thanh toán',
+          max: 40);
+      final note = '${payload['note'] ?? ''}'.trim();
       return db.runTransaction((tx) async {
         final exists = await tx.get(existingRef);
         if (exists.exists)
           return {
             'id': id,
             'alreadyPosted': true,
-            'paidVnd': paid,
-            'remainingBalanceVnd': 0
+            'paidVnd': (exists.data()?['paidVnd'] as num?)?.toInt() ?? paid,
+            'remainingBalanceVnd':
+                (exists.data()?['remainingBalanceVnd'] as num?)?.toInt() ?? 0,
+            'receiptNo': exists.data()?['receiptNo'] ?? receiptNo,
           };
-        final bal = await tx.get(balRef);
+        final bal = await tx.get(balRef), counterparty = await tx.get(partyRef);
+        if (!counterparty.exists)
+          throw StateError('Không tìm thấy khách hàng/nhà cung cấp.');
         final docs = <String, DocumentSnapshot<Map<String, dynamic>>>{};
         for (final a in allocations) {
           final ref = _doc('documents', '${a['id']}');
@@ -726,16 +744,32 @@ class FamilyApi {
         tx.set(existingRef, {
           'kind': kind,
           'counterpartyId': party,
+          'counterpartyName': counterparty.data()?['name'] ?? '',
+          'receiptNo': receiptNo,
+          'paymentMethod': method,
+          'note': note,
           'allocations': allocations,
           'paidVnd': paid,
+          'remainingBalanceVnd': current,
           'status': 'posted',
           'createdAt': FieldValue.serverTimestamp(),
           'createdBy': uid
         });
+        tx.set(
+            noticeRef,
+            _notice(
+              kind == 'collect'
+                  ? 'Đã thu tiền khách'
+                  : 'Đã trả tiền nhà cung cấp',
+              '${counterparty.data()?['name'] ?? ''}: $paid đ · phiếu $receiptNo',
+              kind == 'collect' ? 'paymentReceived' : 'supplierPaid',
+              id,
+            ));
         return {
           'id': id,
           'paidVnd': paid,
           'remainingBalanceVnd': current,
+          'receiptNo': receiptNo,
           'alreadyPosted': false
         };
       });
