@@ -13,6 +13,7 @@ class CloudSync {
   static final instance = CloudSync._();
   bool ready = false;
   String? initializationError;
+  String? sessionRestoreError;
   String? householdId;
   StreamSubscription<QuerySnapshot<Map<String, dynamic>>>? _subscription;
   final List<StreamSubscription<QuerySnapshot<Map<String, dynamic>>>>
@@ -24,25 +25,31 @@ class CloudSync {
 
   Future<String?> initialize() async {
     try {
-      if (Firebase.apps.isEmpty) {
-        if (kIsWeb) {
-          await Firebase.initializeApp(options: DefaultFirebaseOptions.web);
-        } else {
-          // Android keeps using its native Firebase configuration when one is added.
-          await Firebase.initializeApp();
-        }
+      // Initialize explicitly on every fresh page load. Firebase.initializeApp
+      // returns the existing default app when already initialized by the host.
+      if (kIsWeb) {
+        await Firebase.initializeApp(options: DefaultFirebaseOptions.web);
+      } else {
+        // Android keeps using its native Firebase configuration when one is added.
+        await Firebase.initializeApp();
       }
       ready = true;
       initializationError = null;
-      final user = FirebaseAuth.instance.currentUser ??
-          await FirebaseAuth.instance.authStateChanges().first;
-      if (user != null) {
-        try {
-          await _attachMember(user.uid);
-        } catch (_) {
-          householdId = await Store.instance.householdFor(user.uid);
-          if (householdId != null) _startCacheListeners(householdId!);
+      sessionRestoreError = null;
+      try {
+        final user = FirebaseAuth.instance.currentUser ??
+            await FirebaseAuth.instance.authStateChanges().first;
+        if (user != null) {
+          try {
+            await _attachMember(user.uid);
+          } catch (_) {
+            householdId = await Store.instance.householdFor(user.uid);
+            if (householdId != null) _startCacheListeners(householdId!);
+          }
         }
+      } catch (e) {
+        // A stale browser session must not mark Firebase itself as unconfigured.
+        sessionRestoreError = '$e';
       }
       _syncTimer ??= Timer.periodic(const Duration(seconds: 15), (_) => sync());
       return null;
@@ -64,6 +71,7 @@ class CloudSync {
       throw StateError('Firebase chưa khởi tạo được: $error');
     }
     try {
+      sessionRestoreError = null;
       final credential = await FirebaseAuth.instance
           .signInWithEmailAndPassword(email: email, password: password);
       await _attachMember(credential.user!.uid);

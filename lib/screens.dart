@@ -333,7 +333,9 @@ class _HomeState extends State<HomeScreen> {
     await showDialog<void>(context: context, builder: (dialogContext) => StatefulBuilder(
       builder: (context, setDialogState) => AlertDialog(title: const Text('Đồng bộ gia đình'), content: Column(mainAxisSize: MainAxisSize.min, children: [
         Text(CloudSync.instance.ready
-            ? 'Đăng nhập tài khoản đã được quản trị viên cấp quyền.'
+            ? (CloudSync.instance.sessionRestoreError == null
+                ? 'Đăng nhập tài khoản đã được quản trị viên cấp quyền.'
+                : 'Firebase đã kết nối, nhưng chưa khôi phục được phiên đăng nhập cũ. Hãy đăng nhập lại.\n${CloudSync.instance.sessionRestoreError}')
             : 'Firebase chưa khởi tạo được. Ứng dụng vẫn dùng offline được.\n${CloudSync.instance.initializationError ?? 'Chưa có thông tin lỗi; hãy tải lại ứng dụng.'}',
           style: TextStyle(
             color: CloudSync.instance.ready ? null : Theme.of(context).colorScheme.error,
