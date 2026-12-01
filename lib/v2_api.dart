@@ -417,6 +417,82 @@ class FamilyApi {
     });
   }
 
+  /// Delete a master record only when no order, posted receipt, legacy entry,
+  /// or remaining stock refers to it. Keep a clear reason for the UI to show.
+  static Future<void> deleteMasterItem(String kind, String id) async {
+    if (!['products', 'customers', 'suppliers'].contains(kind)) {
+      throw ArgumentError('Danh mục không hợp lệ.');
+    }
+    final target = _doc(kind, id);
+    final current = await target.get(const GetOptions(source: Source.server));
+    if (!current.exists) throw StateError('Mục này không còn tồn tại.');
+
+    bool linesContain(
+        Iterable<QueryDocumentSnapshot<Map<String, dynamic>>> docs) {
+      for (final doc in docs) {
+        final rows = doc.data()['lines'];
+        if (rows is List &&
+            rows.any((row) => row is Map && '${row['productId']}' == id))
+          return true;
+      }
+      return false;
+    }
+
+    if (kind == 'products') {
+      final stock =
+          await _doc('stock', id).get(const GetOptions(source: Source.server));
+      if (((stock.data()?['qtyMilli'] as num?)?.toInt() ?? 0) != 0) {
+        throw StateError('Không thể xóa vì mặt hàng vẫn còn tồn kho.');
+      }
+      const server = GetOptions(source: Source.server);
+      final orders = await collection('orders').get(server);
+      final documents = await collection('documents').get(server);
+      final legacy = await collection('entries').get(server);
+      if (linesContain(orders.docs) ||
+          linesContain(documents.docs) ||
+          legacy.docs.any((doc) =>
+              '${doc.data()['productId'] ?? ''}' == id ||
+              linesContain([doc]))) {
+        throw StateError(
+            'Không thể xóa vì hải sản đã được dùng trong phiếu nhập hoặc bán.');
+      }
+      final batch = db.batch()..delete(target);
+      if (stock.exists) batch.delete(stock.reference);
+      await batch.commit();
+      return;
+    }
+
+    final expectedKind = kind == 'customers' ? 'sale' : 'purchase';
+    for (final collectionName in ['orders', 'documents', 'entries']) {
+      final linked = await collection(collectionName)
+          .where('counterpartyId', isEqualTo: id)
+          .get(const GetOptions(source: Source.server));
+      if (linked.docs.any((doc) {
+        final data = doc.data();
+        return data['kind'] == expectedKind || collectionName == 'entries';
+      })) {
+        throw StateError(kind == 'customers'
+            ? 'Không thể xóa vì khách hàng đã có phiếu bán/thu tiền.'
+            : 'Không thể xóa vì nhà cung cấp đã có phiếu nhập/trả tiền.');
+      }
+    }
+    if (kind == 'customers') {
+      final schedules = await collection('deliverySchedules')
+          .where('customerIds', arrayContains: id)
+          .get(const GetOptions(source: Source.server));
+      if (schedules.docs.isNotEmpty) {
+        throw StateError('Không thể xóa vì khách hàng đã có lịch giao hàng.');
+      }
+    }
+    final balanceId = '${kind == 'customers' ? 'customer' : 'supplier'}_$id';
+    final balance = await _doc('balances', balanceId)
+        .get(const GetOptions(source: Source.server));
+    if (((balance.data()?['balanceVnd'] as num?)?.toInt() ?? 0) != 0) {
+      throw StateError('Không thể xóa vì đối tác vẫn còn công nợ.');
+    }
+    await target.delete();
+  }
+
   static Future<Map<String, dynamic>> seedCatalog() async {
     final parsed =
         jsonDecode(await rootBundle.loadString('assets/catalog.json')) as List;

@@ -171,6 +171,38 @@ class _MasterDataScreenState extends State<MasterDataScreen> {
     }
   }
 
+  Future<void> deleteItem(String id, String name) async {
+    final kind = kinds[tab];
+    final approved = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Xóa khỏi danh mục?'),
+        content: Text(tab == 0
+            ? 'Xóa “$name”? Chỉ xóa được khi mặt hàng chưa có phiếu nhập/bán và không còn tồn kho.'
+            : 'Xóa “$name”? Chỉ xóa được khi chưa có phiếu nhập/bán liên quan và không còn công nợ.'),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(dialogContext, false),
+              child: const Text('Hủy')),
+          FilledButton.tonal(
+              onPressed: () => Navigator.pop(dialogContext, true),
+              child: const Text('Xóa')),
+        ],
+      ),
+    );
+    if (approved != true || !mounted) return;
+    setState(() => busy = true);
+    try {
+      await FamilyApi.deleteMasterItem(kind, id);
+      message('Đã xóa “$name”.');
+    } catch (e) {
+      final detail = e.toString().replaceFirst('Bad state: ', '');
+      message('Chưa xóa được: $detail');
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
+
   String _callableHelp(Object error, String prefix) {
     final text = error.toString();
     if (text.contains('permission-denied') ||
@@ -284,10 +316,16 @@ class _MasterDataScreenState extends State<MasterDataScreen> {
                           .where(
                               (value) => value != null && '$value'.isNotEmpty)
                           .join(' · ')),
-                  trailing: tab == 0
-                      ? null
-                      : Text(tab == 1 ? 'Khách' : 'NCC',
-                          style: Theme.of(context).textTheme.labelSmall),
+                  trailing: IconButton(
+                    tooltip: 'Xóa danh mục',
+                    onPressed: busy
+                        ? null
+                        : () => deleteItem(
+                              docs[index].id,
+                              '${data['name'] ?? docs[index].id}',
+                            ),
+                    icon: const Icon(Icons.delete_outline),
+                  ),
                 ));
               },
             );
