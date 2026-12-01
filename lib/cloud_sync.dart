@@ -19,6 +19,7 @@ class CloudSync {
   Timer? _syncTimer;
   bool syncing = false;
   String? lastSyncError;
+  static const _writeTimeout = Duration(seconds: 10);
 
   Future<String?> initialize() async {
     try {
@@ -196,7 +197,7 @@ class CloudSync {
             'kind': entry.kind,
             'created_at': entry.createdAt,
             'payload': entry.data,
-          });
+          }).timeout(_writeTimeout);
           await Store.instance.ack(entry.id);
           completed++;
         } catch (error) {
@@ -213,19 +214,21 @@ class CloudSync {
           final payload = operation.payload;
           switch (operation.type) {
             case 'createOrder':
-              await FamilyApi.createOrder(payload);
+              await FamilyApi.createOrder(payload).timeout(_writeTimeout);
               break;
             case 'confirmOrder':
-              await FamilyApi.confirmOrder('${payload['orderId']}');
+              await FamilyApi.confirmOrder('${payload['orderId']}')
+                  .timeout(_writeTimeout);
               break;
             case 'cancelOrder':
-              await FamilyApi.cancelOrder('${payload['orderId']}');
+              await FamilyApi.cancelOrder('${payload['orderId']}')
+                  .timeout(_writeTimeout);
               break;
             case 'createExpense':
-              await FamilyApi.createExpense(payload);
+              await FamilyApi.createExpense(payload).timeout(_writeTimeout);
               break;
             case 'settlement':
-              await FamilyApi.recordSettlement(payload);
+              await FamilyApi.recordSettlement(payload).timeout(_writeTimeout);
               break;
             default:
               throw StateError(
