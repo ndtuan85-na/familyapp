@@ -144,6 +144,16 @@ class _BalanceScreenState extends State<BalanceScreen> {
                             (receivedTotals[party] ?? 0) - cashRefund;
                         totalSales -= refund;
                         totalReceived -= cashRefund;
+                      } else if (kind == 'purchaseReturn') {
+                        final credit = (row['refundVnd'] as num?)?.toInt() ?? 0;
+                        final cashRefund =
+                            (row['cashRefundVnd'] as num?)?.toInt() ?? 0;
+                        purchaseTotals[party] =
+                            (purchaseTotals[party] ?? 0) - credit;
+                        paidTotals[party] =
+                            (paidTotals[party] ?? 0) - cashRefund;
+                        totalPurchases -= credit;
+                        totalPaid -= cashRefund;
                       }
                     }
                     final rows = parties.data!.docs;
@@ -437,16 +447,19 @@ class _SettlementScreenState extends State<SettlementScreen> {
     try {
       final kind = widget.kind;
       final id = const Uuid().v4();
-      final synced = await CloudSync.instance.queueAndSync('settlement', {
-        'idempotencyKey': id,
-        'receiptNo':
-            '${kind == 'collect' ? 'PT' : 'PC'}-${id.substring(0, 8).toUpperCase()}',
-        'kind': kind,
-        'counterpartyId': widget.partyId,
-        'amountVnd': requested,
-        'paymentMethod': method,
-        'note': note.text.trim(),
-      }, id: id);
+      final synced = await CloudSync.instance.queueAndSync(
+          'settlement',
+          {
+            'idempotencyKey': id,
+            'receiptNo':
+                '${kind == 'collect' ? 'PT' : 'PC'}-${id.substring(0, 8).toUpperCase()}',
+            'kind': kind,
+            'counterpartyId': widget.partyId,
+            'amountVnd': requested,
+            'paymentMethod': method,
+            'note': note.text.trim(),
+          },
+          id: id);
       message(synced
           ? 'Đã đồng bộ ${kind == 'collect' ? 'phiếu thu' : 'phiếu trả'} ${id.substring(0, 8).toUpperCase()}.'
           : 'Đã lưu phiếu trên thiết bị. Sẽ tự đồng bộ khi có mạng; mã $id.');

@@ -932,7 +932,11 @@ class FamilyApi {
           s['valueVnd'] = v - c;
           s['version'] = (s['version'] as int) + 1;
           cogs += c;
-          itemRows.add({...l, 'cogsVnd': c});
+          itemRows.add({
+            ...l,
+            'cogsVnd': c,
+            'productName': products[l['productId']]!['name'],
+          });
         }
         if (discount > gross || paid > gross - discount)
           throw StateError('Số tiền vượt tổng tiền bán.');
@@ -949,7 +953,11 @@ class FamilyApi {
           s['qtyMilli'] = (s['qtyMilli'] as int) + (l['baseMilli'] as int);
           s['valueVnd'] = (s['valueVnd'] as int) + (l['total'] as int) + part;
           s['version'] = (s['version'] as int) + 1;
-          itemRows.add({...l, 'allocatedFeeVnd': part});
+          itemRows.add({
+            ...l,
+            'allocatedFeeVnd': part,
+            'productName': products[l['productId']]!['name'],
+          });
         }
         if (paid > gross + fee) throw StateError('Số tiền trả vượt tổng nhập.');
       }
@@ -973,6 +981,7 @@ class FamilyApi {
       tx.set(dref, {
         'kind': kind,
         'counterpartyId': party,
+        'counterpartyName': p.data()?['name'] ?? '',
         'lines': itemRows,
         'feeVnd': fee,
         'discountVnd': discount,
@@ -986,6 +995,351 @@ class FamilyApi {
         'summary': summary
       });
       return {'id': id, 'alreadyPosted': false, ...summary};
+    });
+  }
+
+  static int _portion(int total, int part, int whole) =>
+      whole == 0 ? 0 : (total * part + whole ~/ 2) ~/ whole;
+
+  static Future<Map<String, dynamic>> returnSale(
+      Map<String, dynamic> payload) async {
+    final id = _text(payload['idempotencyKey'], 'Mã phiếu hoàn', max: 100);
+    final originalId = _text(payload['originalId'], 'Mã phiếu bán', max: 150);
+    final requested = (payload['lines'] as List? ?? const [])
+        .map((raw) => Map<String, dynamic>.from(raw as Map))
+        .toList();
+    if (requested.isEmpty || requested.length > 100) {
+      throw StateError('Chọn ít nhất một dòng hàng cần hoàn.');
+    }
+    final returnedRef = _doc('documents', id);
+    final originalRef = _doc('documents', originalId);
+    return db.runTransaction((tx) async {
+      final prior = await tx.get(returnedRef);
+      if (prior.exists) {
+        return {'id': id, 'alreadyPosted': true, ...?prior.data()};
+      }
+      final originalSnap = await tx.get(originalRef);
+      final original = originalSnap.data();
+      if (!originalSnap.exists ||
+          original?['kind'] != 'sale' ||
+          original?['status'] != 'posted') {
+        throw StateError('Chỉ hoàn được phiếu bán đã ghi sổ.');
+      }
+      final originalLines = (original?['lines'] as List? ?? const [])
+          .map((raw) => Map<String, dynamic>.from(raw as Map))
+          .toList();
+      final oldReturned = Map<String, dynamic>.from(
+          original?['returnedMilli'] as Map? ?? const {});
+      final oldRestocked = Map<String, dynamic>.from(
+          original?['restockedMilli'] as Map? ?? const {});
+      final discount = _int(original?['discountVnd'] ?? 0, 'Chiết khấu');
+      final gross = originalLines.fold<int>(
+          0, (sum, line) => sum + _int(line['total'], 'Tổng dòng'));
+      if (discount > gross)
+        throw StateError('Chiết khấu phiếu gốc không hợp lệ.');
+
+      final seen = <int>{};
+      final itemReturns = <Map<String, dynamic>>[];
+      final newReturned = Map<String, dynamic>.from(oldReturned);
+      final newRestocked = Map<String, dynamic>.from(oldRestocked);
+      final stockDeltas = <String, Map<String, int>>{};
+      var refund = 0;
+      var cogsReversed = 0;
+      var discountAssigned = 0;
+      final discountByLine = <int>[];
+      for (var i = 0; i < originalLines.length; i++) {
+        final lineGross = _int(originalLines[i]['total'], 'Tổng dòng');
+        final part = i == originalLines.length - 1
+            ? discount - discountAssigned
+            : gross == 0
+                ? 0
+                : discount * lineGross ~/ gross;
+        discountAssigned += part;
+        discountByLine.add(part);
+      }
+      for (final request in requested) {
+        final index = _int(request['index'], 'Dòng hàng');
+        if (index >= originalLines.length || !seen.add(index)) {
+          throw StateError('Dòng hàng hoàn không hợp lệ hoặc bị chọn lặp.');
+        }
+        final source = originalLines[index];
+        final quantity =
+            _int(request['quantityMilli'], 'Số lượng hoàn', min: 1);
+        final originalQuantity =
+            _int(source['quantityMilli'], 'Số lượng gốc', min: 1);
+        final wasReturned = _int(oldReturned['$index'] ?? 0, 'Đã hoàn');
+        final nowReturned = wasReturned + quantity;
+        if (nowReturned > originalQuantity) {
+          throw StateError(
+              'Số lượng hoàn vượt lượng đã bán ở dòng ${index + 1}.');
+        }
+        final factor = _int(source['factorMilli'], 'Hệ số quy đổi', min: 1);
+        final baseNumerator = quantity * factor;
+        if (baseNumerator % 1000 != 0) {
+          throw StateError(
+              'Số lượng quy đổi của dòng ${index + 1} không chính xác.');
+        }
+        final netLine =
+            _int(source['total'], 'Tổng dòng') - discountByLine[index];
+        final returnValue = _portion(netLine, nowReturned, originalQuantity) -
+            _portion(netLine, wasReturned, originalQuantity);
+        refund += returnValue;
+        newReturned['$index'] = nowReturned;
+        final restock = request['restock'] == true;
+        var restoredCogs = 0;
+        if (restock) {
+          final wasRestocked =
+              _int(oldRestocked['$index'] ?? 0, 'Đã nhập lại kho');
+          final nowRestocked = wasRestocked + quantity;
+          if (nowRestocked > nowReturned) {
+            throw StateError('Số lượng nhập lại kho vượt số đã hoàn.');
+          }
+          if (source['cogsVnd'] == null) {
+            throw StateError(
+                'Phiếu gốc không có giá vốn để nhập lại kho chính xác. Hãy bỏ chọn nhập lại kho hoặc đối soát thủ công.');
+          }
+          final lineCogs = _int(source['cogsVnd'], 'Giá vốn');
+          restoredCogs = _portion(lineCogs, nowRestocked, originalQuantity) -
+              _portion(lineCogs, wasRestocked, originalQuantity);
+          newRestocked['$index'] = nowRestocked;
+          final productId = _text(source['productId'], 'Mã hàng', max: 100);
+          final delta = stockDeltas.putIfAbsent(
+              productId, () => {'qtyMilli': 0, 'valueVnd': 0});
+          delta['qtyMilli'] = delta['qtyMilli']! + baseNumerator ~/ 1000;
+          delta['valueVnd'] = delta['valueVnd']! + restoredCogs;
+        }
+        cogsReversed += restoredCogs;
+        itemReturns.add({
+          'index': index,
+          'productId': source['productId'],
+          'productName': source['productName'] ?? source['productId'],
+          'quantityMilli': quantity,
+          'unit': source['unit'],
+          'restock': restock,
+          'refundVnd': returnValue,
+          'cogsReversedVnd': restoredCogs,
+        });
+      }
+      if (refund <= 0) throw StateError('Giá trị hoàn phải lớn hơn 0.');
+      final party = _text(original?['counterpartyId'], 'Khách hàng', max: 100);
+      final balanceRef = _doc('balances', 'customer_$party');
+      final stockRefs =
+          stockDeltas.keys.map((key) => _doc('stock', key)).toList();
+      final balanceSnap = await tx.get(balanceRef);
+      final stockSnaps = await Future.wait(stockRefs.map(tx.get));
+      final currentDue = _int(original?['dueVnd'] ?? 0, 'Công nợ phiếu');
+      final dueReduction = refund < currentDue ? refund : currentDue;
+      final cashRefund = refund - dueReduction;
+      final currentBalance =
+          _int(balanceSnap.data()?['balanceVnd'] ?? 0, 'Công nợ khách');
+      if (currentBalance < dueReduction) {
+        throw StateError(
+            'Số công nợ tổng không khớp phiếu gốc; tải lại sổ rồi thử lại.');
+      }
+      for (var i = 0; i < stockSnaps.length; i++) {
+        final delta = stockDeltas[stockRefs[i].id]!;
+        final old = stockSnaps[i].data() ?? {};
+        tx.set(stockRefs[i], {
+          'qtyMilli':
+              _int(old['qtyMilli'] ?? 0, 'Tồn kho') + delta['qtyMilli']!,
+          'valueVnd':
+              _int(old['valueVnd'] ?? 0, 'Giá trị tồn') + delta['valueVnd']!,
+          'version': _int(old['version'] ?? 0, 'Phiên bản tồn') + 1,
+          'updatedAt': FieldValue.serverTimestamp(),
+        });
+      }
+      tx.update(originalRef, {
+        'returnedMilli': newReturned,
+        'restockedMilli': newRestocked,
+        'dueVnd': currentDue - dueReduction,
+        'updatedAt': FieldValue.serverTimestamp(),
+      });
+      if (dueReduction > 0) {
+        tx.set(
+            balanceRef,
+            {
+              'balanceVnd': currentBalance - dueReduction,
+              'updatedAt': FieldValue.serverTimestamp(),
+            },
+            SetOptions(merge: true));
+      }
+      tx.set(returnedRef, {
+        'kind': 'saleReturn',
+        'originalId': originalId,
+        'reason': '${requested.first['reason'] ?? ''}'.trim(),
+        'counterpartyId': party,
+        'counterpartyName': original?['counterpartyName'] ?? '',
+        'lines': itemReturns,
+        'refundVnd': refund,
+        'dueReductionVnd': dueReduction,
+        'cashRefundVnd': cashRefund,
+        'cogsReversedVnd': cogsReversed,
+        'status': 'posted',
+        'createdBy': uid,
+        'createdAt': FieldValue.serverTimestamp(),
+      });
+      tx.set(
+          _doc('notifications', '${id}_created'),
+          _notice('Đã ghi nhận hoàn hàng', 'Phiếu bán $originalId · $refund đ',
+              'saleReturned', id));
+      return {
+        'id': id,
+        'refundVnd': refund,
+        'dueReductionVnd': dueReduction,
+        'cashRefundVnd': cashRefund,
+        'cogsReversedVnd': cogsReversed,
+      };
+    });
+  }
+
+  static Future<Map<String, dynamic>> returnPurchase(
+      Map<String, dynamic> payload) async {
+    final id = _text(payload['idempotencyKey'], 'Mã phiếu trả NCC', max: 100);
+    final originalId = _text(payload['originalId'], 'Mã phiếu nhập', max: 150);
+    final requested = (payload['lines'] as List? ?? const [])
+        .map((raw) => Map<String, dynamic>.from(raw as Map))
+        .toList();
+    if (requested.isEmpty || requested.length > 100) {
+      throw StateError('Chọn ít nhất một dòng hàng cần trả nhà cung cấp.');
+    }
+    final returnedRef = _doc('documents', id);
+    final originalRef = _doc('documents', originalId);
+    return db.runTransaction((tx) async {
+      final prior = await tx.get(returnedRef);
+      if (prior.exists)
+        return {'id': id, 'alreadyPosted': true, ...?prior.data()};
+      final originalSnap = await tx.get(originalRef);
+      final original = originalSnap.data();
+      if (!originalSnap.exists ||
+          original?['kind'] != 'purchase' ||
+          original?['status'] != 'posted') {
+        throw StateError('Chỉ trả được phiếu nhập đã ghi sổ.');
+      }
+      final originalLines = (original?['lines'] as List? ?? const [])
+          .map((raw) => Map<String, dynamic>.from(raw as Map))
+          .toList();
+      final oldReturned = Map<String, dynamic>.from(
+          original?['returnedMilli'] as Map? ?? const {});
+      final newReturned = Map<String, dynamic>.from(oldReturned);
+      final seen = <int>{};
+      final itemReturns = <Map<String, dynamic>>[];
+      final stockDeltas = <String, int>{};
+      var refund = 0;
+      var totalBase = 0;
+      for (final request in requested) {
+        final index = _int(request['index'], 'Dòng hàng');
+        if (index >= originalLines.length || !seen.add(index))
+          throw StateError('Dòng trả hàng không hợp lệ hoặc bị chọn lặp.');
+        final source = originalLines[index];
+        final quantity = _int(request['quantityMilli'], 'Số lượng trả', min: 1);
+        final originalQuantity =
+            _int(source['quantityMilli'], 'Số lượng gốc', min: 1);
+        final wasReturned = _int(oldReturned['$index'] ?? 0, 'Đã trả NCC');
+        final nowReturned = wasReturned + quantity;
+        if (nowReturned > originalQuantity)
+          throw StateError(
+              'Số lượng trả vượt lượng đã nhập ở dòng ${index + 1}.');
+        final factor = _int(source['factorMilli'], 'Hệ số quy đổi', min: 1);
+        final baseNumerator = quantity * factor;
+        if (baseNumerator % 1000 != 0)
+          throw StateError('Số lượng quy đổi không chính xác.');
+        final originalCost = _int(source['total'], 'Tiền hàng') +
+            _int(source['allocatedFeeVnd'] ?? 0, 'Phí phân bổ');
+        final part = _portion(originalCost, nowReturned, originalQuantity) -
+            _portion(originalCost, wasReturned, originalQuantity);
+        refund += part;
+        final base = baseNumerator ~/ 1000;
+        totalBase += base;
+        final productId = _text(source['productId'], 'Mã hàng', max: 100);
+        stockDeltas[productId] = (stockDeltas[productId] ?? 0) + base;
+        newReturned['$index'] = nowReturned;
+        itemReturns.add({
+          'index': index,
+          'productId': productId,
+          'productName': source['productName'] ?? productId,
+          'quantityMilli': quantity,
+          'unit': source['unit'],
+          'refundVnd': part
+        });
+      }
+      if (refund <= 0) throw StateError('Giá trị trả phải lớn hơn 0.');
+      final party =
+          _text(original?['counterpartyId'], 'Nhà cung cấp', max: 100);
+      final balanceRef = _doc('balances', 'supplier_$party');
+      final stockRefs =
+          stockDeltas.keys.map((key) => _doc('stock', key)).toList();
+      final balanceSnap = await tx.get(balanceRef);
+      final stockSnaps = await Future.wait(stockRefs.map(tx.get));
+      final currentDue = _int(original?['dueVnd'] ?? 0, 'Công nợ phiếu');
+      final dueReduction = refund < currentDue ? refund : currentDue;
+      final cashRefund = refund - dueReduction;
+      final currentBalance =
+          _int(balanceSnap.data()?['balanceVnd'] ?? 0, 'Công nợ NCC');
+      if (currentBalance < dueReduction)
+        throw StateError(
+            'Công nợ tổng không khớp phiếu gốc; tải lại rồi thử lại.');
+      var inventoryValueRemoved = 0;
+      for (var i = 0; i < stockSnaps.length; i++) {
+        final ref = stockRefs[i], old = stockSnaps[i].data() ?? {};
+        final qty = _int(old['qtyMilli'] ?? 0, 'Tồn kho');
+        final value = _int(old['valueVnd'] ?? 0, 'Giá trị tồn');
+        final returning = stockDeltas[ref.id]!;
+        if (qty < returning)
+          throw StateError(
+              'Tồn kho ${ref.id} không đủ để trả NCC; đã bán hoặc xuất bớt hàng.');
+        final removedValue =
+            returning == qty ? value : _portion(value, returning, qty);
+        inventoryValueRemoved += removedValue;
+        tx.set(ref, {
+          'qtyMilli': qty - returning,
+          'valueVnd': value - removedValue,
+          'version': _int(old['version'] ?? 0, 'Phiên bản tồn') + 1,
+          'updatedAt': FieldValue.serverTimestamp(),
+        });
+      }
+      tx.update(originalRef, {
+        'returnedMilli': newReturned,
+        'dueVnd': currentDue - dueReduction,
+        'updatedAt': FieldValue.serverTimestamp()
+      });
+      if (dueReduction > 0)
+        tx.set(
+            balanceRef,
+            {
+              'balanceVnd': currentBalance - dueReduction,
+              'updatedAt': FieldValue.serverTimestamp()
+            },
+            SetOptions(merge: true));
+      final profitAdjustment = refund - inventoryValueRemoved;
+      tx.set(returnedRef, {
+        'kind': 'purchaseReturn',
+        'originalId': originalId,
+        'reason': '${requested.first['reason'] ?? ''}'.trim(),
+        'counterpartyId': party,
+        'counterpartyName': original?['counterpartyName'] ?? '',
+        'lines': itemReturns,
+        'refundVnd': refund,
+        'dueReductionVnd': dueReduction,
+        'cashRefundVnd': cashRefund,
+        'inventoryValueRemovedVnd': inventoryValueRemoved,
+        'profitAdjustmentVnd': profitAdjustment,
+        'status': 'posted',
+        'createdBy': uid,
+        'createdAt': FieldValue.serverTimestamp(),
+      });
+      tx.set(
+          _doc('notifications', '${id}_created'),
+          _notice('Đã ghi nhận trả hàng NCC',
+              'Phiếu nhập $originalId · $refund đ', 'purchaseReturned', id));
+      return {
+        'id': id,
+        'refundVnd': refund,
+        'dueReductionVnd': dueReduction,
+        'cashRefundVnd': cashRefund,
+        'inventoryValueRemovedVnd': inventoryValueRemoved,
+        'profitAdjustmentVnd': profitAdjustment,
+        'quantityBaseMilli': totalBase
+      };
     });
   }
 
@@ -1027,16 +1381,9 @@ extension BookkeepingOperations on FamilyApi {
   static Future<Map<String, dynamic>> settle(Map<String, dynamic> payload) =>
       FamilyApi._postLedger({...payload, 'paidVnd': payload['amountVnd']});
   static Future<Map<String, dynamic>> returnSale(
-      Map<String, dynamic> payload) async {
-    throw StateError(
-        'Hoàn hàng trực tiếp đang được nâng cấp. Hãy lập điều chỉnh thủ công để tránh sai công nợ.');
-  }
-}
-
-extension CancelPurchaseOperation on FamilyApi {
-  static Future<Map<String, dynamic>> cancelPurchase(
-      Map<String, dynamic> payload) async {
-    throw StateError(
-        'Hủy phiếu nhập đã ghi sổ cần xử lý đối soát an toàn; chức năng này hiện tạm khóa.');
-  }
+          Map<String, dynamic> payload) =>
+      FamilyApi.returnSale(payload);
+  static Future<Map<String, dynamic>> returnPurchase(
+          Map<String, dynamic> payload) =>
+      FamilyApi.returnPurchase(payload);
 }

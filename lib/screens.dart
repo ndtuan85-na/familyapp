@@ -227,6 +227,8 @@ class _HomeState extends State<HomeScreen> {
             revenue -= (row['refundVnd'] as num?)?.toInt() ?? 0;
             profit -= (row['refundVnd'] as num?)?.toInt() ?? 0;
             profit += (row['cogsReversedVnd'] as num?)?.toInt() ?? 0;
+          } else if (row['kind'] == 'purchaseReturn') {
+            profit += (row['profitAdjustmentVnd'] as num?)?.toInt() ?? 0;
           }
         }
         profit -= todayExpenses;

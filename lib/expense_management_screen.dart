@@ -220,19 +220,23 @@ class _ExpenseManagementScreenState extends State<ExpenseManagementScreen> {
           ? DateFormat('yyyy-MM-dd').format(input.appliesOn)
           : DateFormat('yyyy-MM').format(input.appliesOn);
       final id = const Uuid().v4();
-      final synced = await CloudSync.instance.queueAndSync('createExpense', {
-        'idempotencyKey': id,
-        'category': input.category,
-        'amountVnd': input.amount,
-        'note': input.note,
-        'periodType': input.periodType,
-        'periodKey': key,
-      }, id: id);
+      final synced = await CloudSync.instance.queueAndSync(
+          'createExpense',
+          {
+            'idempotencyKey': id,
+            'category': input.category,
+            'amountVnd': input.amount,
+            'note': input.note,
+            'periodType': input.periodType,
+            'periodKey': key,
+          },
+          id: id);
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(synced
-              ? 'Đã lưu chi phí vào sổ trực tuyến.'
-              : 'Đã lưu chi phí trên thiết bị. Sẽ tự đồng bộ khi có mạng.')),
+          SnackBar(
+              content: Text(synced
+                  ? 'Đã lưu chi phí vào sổ trực tuyến.'
+                  : 'Đã lưu chi phí trên thiết bị. Sẽ tự đồng bộ khi có mạng.')),
         );
       }
     } catch (error) {
@@ -374,6 +378,16 @@ class _ExpenseManagementScreenState extends State<ExpenseManagementScreen> {
                   continue;
                 revenue -= (row['refundVnd'] as num?)?.toInt() ?? 0;
                 cogs -= (row['cogsReversedVnd'] as num?)?.toInt() ?? 0;
+              } else if (row['kind'] == 'purchaseReturn') {
+                final date = _stamp(row['createdAt']);
+                if (date == null ||
+                    date.isBefore(from) ||
+                    date.isAfter(through.add(const Duration(days: 1)))) {
+                  continue;
+                }
+                // A mismatch between the supplier credit and the weighted
+                // average inventory value removed is recognized in profit.
+                cogs -= (row['profitAdjustmentVnd'] as num?)?.toInt() ?? 0;
               }
             }
             final profit = revenue - cogs - expenses;

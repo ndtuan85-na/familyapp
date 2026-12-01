@@ -230,6 +230,12 @@ class CloudSync {
             case 'settlement':
               await FamilyApi.recordSettlement(payload).timeout(_writeTimeout);
               break;
+            case 'saleReturn':
+              await FamilyApi.returnSale(payload).timeout(_writeTimeout);
+              break;
+            case 'purchaseReturn':
+              await FamilyApi.returnPurchase(payload).timeout(_writeTimeout);
+              break;
             default:
               throw StateError(
                   'Loại dữ liệu chờ đồng bộ không được hỗ trợ: ${operation.type}');

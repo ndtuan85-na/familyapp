@@ -44,6 +44,8 @@ class _PendingSyncScreenState extends State<PendingSyncScreen> {
         'cancelOrder' => 'Hủy phiếu',
         'settlement' => 'Phiếu thu/trả nợ',
         'createExpense' => 'Phiếu chi phí',
+        'saleReturn' => 'Hoàn hàng khách trả',
+        'purchaseReturn' => 'Trả hàng nhà cung cấp',
         _ => 'Thao tác chưa rõ',
       };
 
@@ -61,6 +63,10 @@ class _PendingSyncScreenState extends State<PendingSyncScreen> {
       return '${p['category'] ?? 'Chi phí'} · ${p['amountVnd'] ?? 0} đ';
     if (op.type == 'settlement')
       return '${p['kind'] == 'collect' ? 'Thu khách' : 'Trả NCC'} · ${p['amountVnd'] ?? 0} đ';
+    if (op.type == 'saleReturn' || op.type == 'purchaseReturn') {
+      final rows = (p['lines'] as List? ?? const []).length;
+      return '${op.type == 'saleReturn' ? 'Khách trả' : 'Trả NCC'} · $rows dòng · phiếu gốc ${p['originalId'] ?? ''}';
+    }
     return 'Mã phiếu ${p['orderId'] ?? op.id}';
   }
 
