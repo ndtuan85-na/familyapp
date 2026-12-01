@@ -436,51 +436,20 @@ class _SettlementScreenState extends State<SettlementScreen> {
     setState(() => busy = true);
     try {
       final kind = widget.kind;
-      final docs = await FamilyApi.collection('documents')
-          .get(const GetOptions(source: Source.server));
-      final open = docs.docs.where((doc) {
-        final row = doc.data();
-        return row['status'] == 'posted' &&
-            row['kind'] == (kind == 'collect' ? 'sale' : 'purchase') &&
-            row['counterpartyId'] == widget.partyId &&
-            ((row['dueVnd'] as num?)?.toInt() ?? 0) > 0;
-      }).toList()
-        ..sort((a, b) {
-          final ad = a.data()['createdAt'];
-          final bd = b.data()['createdAt'];
-          final at = ad is Timestamp ? ad.millisecondsSinceEpoch : 0;
-          final bt = bd is Timestamp ? bd.millisecondsSinceEpoch : 0;
-          return at.compareTo(bt);
-        });
-      var remaining = requested;
-      final allocations = <Map<String, dynamic>>[];
-      for (final doc in open) {
-        if (remaining == 0) break;
-        final due = (doc.data()['dueVnd'] as num?)?.toInt() ?? 0;
-        final part = remaining < due ? remaining : due;
-        if (part > 0) allocations.add({'id': doc.id, 'amountVnd': part});
-        remaining -= part;
-      }
-      if (remaining > 0)
-        throw StateError(
-            'Tổng công nợ trên các phiếu thấp hơn số dư hiển thị. Hãy tải lại để cập nhật.');
-      if (allocations.length > 100)
-        throw StateError(
-            'Khoản này cần phân bổ vào hơn 100 phiếu. Hãy thanh toán thành nhiều lần.');
       final id = const Uuid().v4();
-      final result = await BookkeepingOperations.settle({
+      final synced = await CloudSync.instance.queueAndSync('settlement', {
         'idempotencyKey': id,
         'receiptNo':
             '${kind == 'collect' ? 'PT' : 'PC'}-${id.substring(0, 8).toUpperCase()}',
         'kind': kind,
         'counterpartyId': widget.partyId,
         'amountVnd': requested,
-        'allocations': allocations,
         'paymentMethod': method,
         'note': note.text.trim(),
-      });
-      message(
-          'Đã ghi ${result['receiptNo'] ?? (kind == 'collect' ? 'phiếu thu' : 'phiếu trả')}: ${_money(result['paidVnd'] ?? requested)}. Công nợ còn ${_money(result['remainingBalanceVnd'])}.');
+      }, id: id);
+      message(synced
+          ? 'Đã đồng bộ ${kind == 'collect' ? 'phiếu thu' : 'phiếu trả'} ${id.substring(0, 8).toUpperCase()}.'
+          : 'Đã lưu phiếu trên thiết bị. Sẽ tự đồng bộ khi có mạng; mã $id.');
       if (mounted) Navigator.pop(context);
     } catch (e) {
       message('Chưa ghi được phiếu: $e');

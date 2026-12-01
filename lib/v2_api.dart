@@ -402,6 +402,9 @@ class FamilyApi {
         notice = _doc('notifications', '${id}_cancelled');
     return db.runTransaction((tx) async {
       final s = await tx.get(ref);
+      if (s.exists && s.data()?['status'] == 'cancelled') {
+        return {'id': id, 'status': 'cancelled', 'alreadyCancelled': true};
+      }
       if (!s.exists || s.data()?['status'] != 'pending')
         throw StateError('Chỉ hủy được phiếu đang chờ.');
       tx.update(ref, {
@@ -419,6 +422,63 @@ class FamilyApi {
     await _doc('notifications', id).update({
       'readBy': FieldValue.arrayUnion([uid])
     });
+  }
+
+  /// A receipt is queued as an intent offline. Allocate it against the latest
+  /// server debt, oldest open invoice first, when connectivity is restored.
+  static Future<Map<String, dynamic>> recordSettlement(
+      Map<String, dynamic> payload) async {
+    final receiptId = _text(payload['idempotencyKey'], 'Mã phiếu', max: 120);
+    // A server write may have succeeded even if the device lost its response.
+    // Check the stable receipt id before recalculating allocations so retries
+    // cannot apply the same payment twice or fail against the reduced balance.
+    final prior = await _doc('documents', receiptId)
+        .get(const GetOptions(source: Source.server));
+    if (prior.exists) {
+      return {'id': receiptId, ...prior.data()!, 'alreadyPosted': true};
+    }
+    final kind = _text(payload['kind'], 'Loại thanh toán', max: 20);
+    if (!['collect', 'paySupplier'].contains(kind)) {
+      throw StateError('Loại phiếu thu/trả không hợp lệ.');
+    }
+    final party =
+        _text(payload['counterpartyId'], 'Khách hàng/nhà cung cấp', max: 100);
+    final amount = _int(payload['amountVnd'], 'Số tiền', min: 1);
+    final expectedKind = kind == 'collect' ? 'sale' : 'purchase';
+    final docs = await collection('documents')
+        .where('counterpartyId', isEqualTo: party)
+        .get(const GetOptions(source: Source.server));
+    final open = docs.docs.where((doc) {
+      final row = doc.data();
+      return row['status'] == 'posted' &&
+          row['kind'] == expectedKind &&
+          ((row['dueVnd'] as num?)?.toInt() ?? 0) > 0;
+    }).toList()
+      ..sort((a, b) {
+        final at =
+            (a.data()['createdAt'] as Timestamp?)?.millisecondsSinceEpoch ?? 0;
+        final bt =
+            (b.data()['createdAt'] as Timestamp?)?.millisecondsSinceEpoch ?? 0;
+        return at.compareTo(bt);
+      });
+    var remaining = amount;
+    final allocations = <Map<String, dynamic>>[];
+    for (final doc in open) {
+      if (remaining == 0) break;
+      final due = (doc.data()['dueVnd'] as num?)?.toInt() ?? 0;
+      final part = remaining < due ? remaining : due;
+      allocations.add({'id': doc.id, 'amountVnd': part});
+      remaining -= part;
+    }
+    if (remaining > 0) {
+      throw StateError(
+          'Công nợ trực tuyến còn thấp hơn số tiền đã nhập. Số tiền chênh lệch: $remaining đ.');
+    }
+    if (allocations.length > 100) {
+      throw StateError(
+          'Khoản này cần phân bổ vào hơn 100 phiếu; hãy chia thành nhiều phiếu thu/trả.');
+    }
+    return _postLedger({...payload, 'allocations': allocations});
   }
 
   static Future<Map<String, dynamic>> operationStatus(String key) async {

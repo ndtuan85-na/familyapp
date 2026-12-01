@@ -219,17 +219,20 @@ class _ExpenseManagementScreenState extends State<ExpenseManagementScreen> {
       final key = input.periodType == 'day'
           ? DateFormat('yyyy-MM-dd').format(input.appliesOn)
           : DateFormat('yyyy-MM').format(input.appliesOn);
-      await FamilyApi.createExpense({
-        'idempotencyKey': const Uuid().v4(),
+      final id = const Uuid().v4();
+      final synced = await CloudSync.instance.queueAndSync('createExpense', {
+        'idempotencyKey': id,
         'category': input.category,
         'amountVnd': input.amount,
         'note': input.note,
         'periodType': input.periodType,
         'periodKey': key,
-      });
+      }, id: id);
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Đã lưu chi phí vào sổ trực tuyến.')),
+          SnackBar(content: Text(synced
+              ? 'Đã lưu chi phí vào sổ trực tuyến.'
+              : 'Đã lưu chi phí trên thiết bị. Sẽ tự đồng bộ khi có mạng.')),
         );
       }
     } catch (error) {

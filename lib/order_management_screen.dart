@@ -26,16 +26,15 @@ class _OrderManagementScreenState extends State<OrderManagementScreen> {
     if (busyIds.contains(id)) return;
     setState(() => busyIds.add(id));
     try {
-      if (confirm) {
-        await FamilyApi.confirmOrder(id);
-      } else {
-        await FamilyApi.cancelOrder(id);
-      }
+      final synced = await CloudSync.instance
+          .queueOrderAction(confirm ? 'confirmOrder' : 'cancelOrder', id);
       selectedIds.remove(id);
       if (mounted)
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(
             content:
-                Text(confirm ? 'Đã xác nhận và ghi sổ.' : 'Đã hủy phiếu.')));
+                Text(synced
+                    ? (confirm ? 'Đã xác nhận và ghi sổ.' : 'Đã hủy phiếu.')
+                    : 'Đã lưu thao tác trên thiết bị; sẽ đồng bộ khi có mạng.')));
     } catch (e) {
       if (mounted)
         ScaffoldMessenger.of(context).showSnackBar(
@@ -56,11 +55,13 @@ class _OrderManagementScreenState extends State<OrderManagementScreen> {
     if (!ok || !mounted) return;
     setState(() => busyIds.addAll(selected.map((d) => d.id)));
     var completed = 0;
+    var queued = 0;
     final failedIds = <String>{};
     for (final doc in selected) {
       try {
-        await FamilyApi.confirmOrder(doc.id);
-        completed++;
+        final synced = await CloudSync.instance.queueOrderAction('confirmOrder', doc.id);
+        if (synced) completed++;
+        else queued++;
       } catch (e) {
         failedIds.add(doc.id);
       }
@@ -68,13 +69,14 @@ class _OrderManagementScreenState extends State<OrderManagementScreen> {
     if (!mounted) return;
     setState(() {
       busyIds.removeAll(selected.map((d) => d.id));
-      selectedIds.removeAll(
-          selected.map((d) => d.id).where((id) => !failedIds.contains(id)));
+      selectedIds.removeAll(selected.map((d) => d.id).where((id) => !failedIds.contains(id)));
     });
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-        content: Text(failedIds.isEmpty
-            ? 'Đã xác nhận $completed phiếu.'
-            : 'Đã xác nhận $completed phiếu; ${failedIds.length} phiếu cần thử lại.')));
+        content: Text([
+          if (completed > 0) 'Đã đồng bộ $completed phiếu',
+          if (queued > 0) 'Đã lưu $queued phiếu trên thiết bị để đồng bộ khi có mạng',
+          if (failedIds.isNotEmpty) '${failedIds.length} phiếu cần xử lý lại',
+        ].join('; '))));
   }
 
   Future<bool> _ask(String title, String body) async =>

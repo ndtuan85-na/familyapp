@@ -4,6 +4,7 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'firebase_options.dart';
+import 'v2_api.dart';
 import 'models.dart';
 import 'store.dart';
 
@@ -13,6 +14,11 @@ class CloudSync {
   bool ready = false;
   String? householdId;
   StreamSubscription<QuerySnapshot<Map<String, dynamic>>>? _subscription;
+  final List<StreamSubscription<QuerySnapshot<Map<String, dynamic>>>>
+      _cacheSubscriptions = [];
+  Timer? _syncTimer;
+  bool syncing = false;
+  String? lastSyncError;
 
   Future<String?> initialize() async {
     try {
@@ -23,14 +29,17 @@ class CloudSync {
         await Firebase.initializeApp();
       }
       ready = true;
-      final user = await FirebaseAuth.instance.authStateChanges().first;
+      final user = FirebaseAuth.instance.currentUser ??
+          await FirebaseAuth.instance.authStateChanges().first;
       if (user != null) {
         try {
           await _attachMember(user.uid);
         } catch (_) {
-          // Keep startup available; the account button will expose the login issue.
+          householdId = await Store.instance.householdFor(user.uid);
+          if (householdId != null) _startCacheListeners(householdId!);
         }
       }
+      _syncTimer ??= Timer.periodic(const Duration(seconds: 15), (_) => sync());
       return null;
     } catch (e) {
       ready = false;
@@ -54,6 +63,7 @@ class CloudSync {
       throw StateError('Tài khoản chưa được cấp quyền tham gia hộ gia đình.');
     }
     householdId = hid;
+    await Store.instance.saveSyncContext(uid, hid);
     await _subscription?.cancel();
     _subscription = FirebaseFirestore.instance
         .collection('households')
@@ -74,16 +84,177 @@ class CloudSync {
         } catch (_) {/* Dữ liệu lỗi được bỏ qua, không phá bản ghi khác. */}
       }
     });
-    // Sổ v0.2 ghi trực tiếp vào các collection Firestore trong FamilyApi.
+    _startCacheListeners(hid);
+    await sync();
+  }
+
+  void _startCacheListeners(String hid) {
+    for (final subscription in _cacheSubscriptions) {
+      subscription.cancel();
+    }
+    _cacheSubscriptions.clear();
+    for (final name in [
+      'products',
+      'customers',
+      'suppliers',
+      'stock',
+      'orders',
+      'documents',
+      'balances'
+    ]) {
+      final subscription = FirebaseFirestore.instance
+          .collection('households')
+          .doc(hid)
+          .collection(name)
+          .snapshots()
+          .listen((snapshot) {
+        if (snapshot.metadata.isFromCache && snapshot.docs.isEmpty) return;
+        final rows = snapshot.docs
+            .map((doc) => {
+                  'id': doc.id,
+                  for (final field in doc.data().entries)
+                    field.key: field.value is Timestamp
+                        ? (field.value as Timestamp).toDate().toIso8601String()
+                        : field.value,
+                })
+            .toList();
+        Store.instance.replaceCachedMaster(hid, name, rows);
+      }, onError: (_) {});
+      _cacheSubscriptions.add(subscription);
+    }
+  }
+
+  Future<bool> queueAndSync(String type, Map<String, dynamic> payload,
+      {required String id}) async {
+    final user = FirebaseAuth.instance.currentUser;
+    final hid = householdId;
+    if (user == null || hid == null) {
+      throw StateError(
+          'Đăng nhập trực tuyến vào hộ gia đình ít nhất một lần trước khi lưu phiếu offline.');
+    }
+    await Store.instance.enqueueOperation(
+      id: id,
+      uid: user.uid,
+      householdId: hid,
+      type: type,
+      payload: payload,
+    );
+    await sync();
+    return !await Store.instance.hasPendingOperation(id);
+  }
+
+  Future<bool> queueOrderAction(String type, String orderId) async {
+    if (!['confirmOrder', 'cancelOrder'].contains(type)) {
+      throw ArgumentError('Thao tác phiếu không hợp lệ.');
+    }
+    final user = FirebaseAuth.instance.currentUser;
+    final hid = householdId;
+    if (user == null || hid == null) {
+      throw StateError(
+          'Đăng nhập trực tuyến vào hộ gia đình ít nhất một lần trước khi thao tác offline.');
+    }
+    final pending =
+        await Store.instance.pendingOperations(uid: user.uid, householdId: hid);
+    PendingOperation? prior;
+    for (final op in pending) {
+      if (['confirmOrder', 'cancelOrder'].contains(op.type) &&
+          op.payload['orderId'] == orderId) {
+        prior = op;
+        break;
+      }
+    }
+    if (prior != null) {
+      if (prior.type != type)
+        throw StateError(
+            'Phiếu này đã có thao tác chờ đồng bộ: ${prior.type == 'confirmOrder' ? 'xác nhận' : 'hủy'}.');
+      await sync();
+      return !await Store.instance.hasPendingOperation(prior.id);
+    }
+    return queueAndSync(type, {'orderId': orderId}, id: '${type}_$orderId');
   }
 
   Future<int> sync() async {
-    // Sổ tài chính 0.2 được đọc qua Firestore snapshots; tránh đẩy phiếu local không kiểm soát.
-    return 0;
+    final user = FirebaseAuth.instance.currentUser;
+    final hid = householdId;
+    if (!ready || user == null || hid == null || syncing) return 0;
+    syncing = true;
+    var completed = 0;
+    lastSyncError = null;
+    try {
+      // Drain the original SQLite outbox too. Those records predate the
+      // financial-operation queue and must not be stranded on this device.
+      final legacy = await Store.instance.pending();
+      for (final entry in legacy) {
+        try {
+          await FirebaseFirestore.instance
+              .collection('households')
+              .doc(hid)
+              .collection('entries')
+              .doc(entry.id)
+              .set({
+            'id': entry.id,
+            'kind': entry.kind,
+            'created_at': entry.createdAt,
+            'payload': entry.data,
+          });
+          await Store.instance.ack(entry.id);
+          completed++;
+        } catch (error) {
+          lastSyncError = '$error';
+          // Retain this entry and later operations until the connection or
+          // permissions recover; setting the same document id is idempotent.
+          return completed;
+        }
+      }
+      final pending = await Store.instance
+          .pendingOperations(uid: user.uid, householdId: hid);
+      for (final operation in pending) {
+        try {
+          final payload = operation.payload;
+          switch (operation.type) {
+            case 'createOrder':
+              await FamilyApi.createOrder(payload);
+              break;
+            case 'confirmOrder':
+              await FamilyApi.confirmOrder('${payload['orderId']}');
+              break;
+            case 'cancelOrder':
+              await FamilyApi.cancelOrder('${payload['orderId']}');
+              break;
+            case 'createExpense':
+              await FamilyApi.createExpense(payload);
+              break;
+            case 'settlement':
+              await FamilyApi.recordSettlement(payload);
+              break;
+            default:
+              throw StateError(
+                  'Loại dữ liệu chờ đồng bộ không được hỗ trợ: ${operation.type}');
+          }
+          await Store.instance.completeOperation(operation.id);
+          completed++;
+        } catch (error) {
+          lastSyncError = '$error';
+          await Store.instance.failOperation(operation.id, error);
+          // Preserve the original order. Later receipts can depend on an earlier
+          // master record/order, so do not skip a failed operation.
+          break;
+        }
+      }
+      return completed;
+    } finally {
+      syncing = false;
+    }
   }
 
   Future<void> logout() async {
     await _subscription?.cancel();
+    for (final subscription in _cacheSubscriptions) {
+      await subscription.cancel();
+    }
+    _cacheSubscriptions.clear();
+    final uid = FirebaseAuth.instance.currentUser?.uid;
+    if (uid != null) await Store.instance.clearSyncContext(uid);
     householdId = null;
     if (ready) await FirebaseAuth.instance.signOut();
   }

@@ -12,6 +12,7 @@ import 'master_data_screen.dart';
 import 'balance_screen.dart';
 import 'order_management_screen.dart';
 import 'package:intl/intl.dart';
+import 'store.dart';
 
 class BookkeepingScreen extends StatefulWidget {
   const BookkeepingScreen({super.key});
@@ -25,6 +26,13 @@ class _BookkeepingState extends State<BookkeepingScreen> {
   Map<String, String>? newCustomer;
   bool busy = false;
   StreamSubscription<QuerySnapshot<Map<String, dynamic>>>? _historySub;
+  StreamSubscription<void>? _cacheSub;
+  List<_MasterRecord> _cachedProducts = [];
+  List<_MasterRecord> _cachedCustomers = [];
+  List<_MasterRecord> _cachedSuppliers = [];
+  Map<String, int> _cachedStock = {};
+  bool _cacheLoaded = false;
+  bool _loadingCache = false;
   final Set<String> _previouslyPurchased = {};
   final Map<String, int> _customerPurchases = {};
   final Map<String, int> _customerLastSale = {};
@@ -37,6 +45,9 @@ class _BookkeepingState extends State<BookkeepingScreen> {
   @override
   void initState() {
     super.initState();
+    _refreshLocalCache();
+    _cacheSub =
+        Store.instance.changes.stream.listen((_) => _refreshLocalCache());
     if (!CloudSync.instance.ready || CloudSync.instance.householdId == null) {
       return;
     }
@@ -86,8 +97,64 @@ class _BookkeepingState extends State<BookkeepingScreen> {
     fee.dispose();
     discount.dispose();
     _historySub?.cancel();
+    _cacheSub?.cancel();
     for (final l in lines) l.dispose();
     super.dispose();
+  }
+
+  Future<void> _refreshLocalCache() async {
+    final hid = CloudSync.instance.householdId;
+    if (hid == null || _loadingCache) return;
+    _loadingCache = true;
+    try {
+      final results = await Future.wait([
+        Store.instance.cachedMaster(hid, 'products'),
+        Store.instance.cachedMaster(hid, 'customers'),
+        Store.instance.cachedMaster(hid, 'suppliers'),
+        Store.instance.cachedMaster(hid, 'stock'),
+        Store.instance.cachedMaster(hid, 'documents'),
+      ]);
+      if (!mounted) return;
+      final purchased = <String>{};
+      final customerPurchases = <String, int>{};
+      final customerLastSale = <String, int>{};
+      for (final document in results[4]) {
+        if (document['status'] != 'posted') continue;
+        if (document['kind'] == 'purchase') {
+          for (final raw in (document['lines'] as List? ?? const [])) {
+            if (raw is Map && raw['productId'] is String)
+              purchased.add(raw['productId'] as String);
+          }
+        } else if (document['kind'] == 'sale') {
+          final customerId = '${document['counterpartyId'] ?? ''}';
+          if (customerId.isNotEmpty) {
+            customerPurchases[customerId] =
+                (customerPurchases[customerId] ?? 0) + 1;
+            final date = DateTime.tryParse('${document['createdAt'] ?? ''}');
+            if (date != null &&
+                date.millisecondsSinceEpoch >
+                    (customerLastSale[customerId] ?? 0)) {
+              customerLastSale[customerId] = date.millisecondsSinceEpoch;
+            }
+          }
+        }
+      }
+      setState(() {
+        _cachedProducts = results[0].map(_MasterRecord.fromMap).toList();
+        _cachedCustomers = results[1].map(_MasterRecord.fromMap).toList();
+        _cachedSuppliers = results[2].map(_MasterRecord.fromMap).toList();
+        _cachedStock = {
+          for (final row in results[3])
+            '${row['id']}': (row['qtyMilli'] as num?)?.toInt() ?? 0
+        };
+        _previouslyPurchased.addAll(purchased);
+        _customerPurchases.addAll(customerPurchases);
+        _customerLastSale.addAll(customerLastSale);
+        _cacheLoaded = true;
+      });
+    } finally {
+      _loadingCache = false;
+    }
   }
 
   void message(String x) {
@@ -146,7 +213,7 @@ class _BookkeepingState extends State<BookkeepingScreen> {
         }
         data.add(line);
       }
-      final res = await FamilyApi.createOrder({
+      final payload = <String, dynamic>{
         'idempotencyKey': operationKey,
         'kind': kind,
         'counterpartyId': partyId,
@@ -159,9 +226,12 @@ class _BookkeepingState extends State<BookkeepingScreen> {
         'feeVnd': int.parse(fee.text),
         'discountVnd': int.parse(discount.text),
         'scheduledAt': scheduledAt.toIso8601String(),
-      });
-      message(
-          'Đã tạo phiếu chờ ${kind == 'purchase' ? 'nhập' : 'xuất'}: ${res['id']}');
+      };
+      final synced = await CloudSync.instance
+          .queueAndSync('createOrder', payload, id: operationKey);
+      message(synced
+          ? 'Đã đồng bộ phiếu chờ ${kind == 'purchase' ? 'nhập' : 'xuất'}: $operationKey'
+          : 'Đã lưu phiếu trên thiết bị. Sẽ tự đồng bộ khi có mạng; mã $operationKey.');
       if (mounted) Navigator.pop(context);
     } catch (e) {
       try {
@@ -189,8 +259,7 @@ class _BookkeepingState extends State<BookkeepingScreen> {
     }
   }
 
-  Future<void> _chooseSaleCustomer(
-      List<QueryDocumentSnapshot<Map<String, dynamic>>> docs) async {
+  Future<void> _chooseSaleCustomer(List<_MasterRecord> docs) async {
     final ranked = [...docs]..sort((a, b) {
         final count = (_customerPurchases[b.id] ?? 0)
             .compareTo(_customerPurchases[a.id] ?? 0);
@@ -199,8 +268,7 @@ class _BookkeepingState extends State<BookkeepingScreen> {
             .compareTo(_customerLastSale[a.id] ?? 0);
         return recent != 0
             ? recent
-            : '${a.data()['name'] ?? ''}'
-                .compareTo('${b.data()['name'] ?? ''}');
+            : '${a.data['name'] ?? ''}'.compareTo('${b.data['name'] ?? ''}');
       });
     final choice = await showModalBottomSheet<_CustomerChoice>(
       context: context,
@@ -259,17 +327,15 @@ class _BookkeepingState extends State<BookkeepingScreen> {
       });
   }
 
-  Future<void> _chooseProduct(
-      List<QueryDocumentSnapshot<Map<String, dynamic>>> docs, int index) async {
-    final selected =
-        await showModalBottomSheet<QueryDocumentSnapshot<Map<String, dynamic>>>(
+  Future<void> _chooseProduct(List<_MasterRecord> docs, int index) async {
+    final selected = await showModalBottomSheet<_MasterRecord>(
       context: context,
       isScrollControlled: true,
       showDragHandle: true,
       builder: (_) => _ProductPicker(products: docs, kind: kind),
     );
     if (selected == null || !mounted) return;
-    final data = selected.data();
+    final data = selected.data;
     setState(() {
       final line = lines[index];
       line.product = selected.id;
@@ -336,25 +402,34 @@ class _BookkeepingState extends State<BookkeepingScreen> {
                       kind == 'sale' ? 'customers' : 'suppliers')
                   .snapshots(),
               builder: (ctx, s) {
-                if (s.hasError) {
-                  final partyLabel =
-                      kind == 'sale' ? 'khách hàng' : 'nhà cung cấp';
-                  return Text(
-                      'Không tải được danh sách $partyLabel: ${s.error}');
+                final remote = s.data?.docs;
+                final docs = remote != null && remote.isNotEmpty
+                    ? remote.map((d) => _MasterRecord(d.id, d.data())).toList()
+                    : kind == 'sale'
+                        ? _cachedCustomers
+                        : _cachedSuppliers;
+                if (remote == null && !_cacheLoaded) {
+                  return const LinearProgressIndicator();
                 }
-                final docs = s.data?.docs ?? [];
                 final selected = docs.where((d) => d.id == partyId).toList();
                 if (kind == 'sale') {
                   final caption = newCustomer != null
                       ? 'Khách mới: ${newCustomer!['name']} · sẽ thêm khi lưu phiếu'
                       : selected.isEmpty
                           ? 'Tìm khách đã mua hoặc thêm khách mới'
-                          : '${selected.first.data()['name']} · ${selected.first.data()['phone'] ?? ''}';
-                  return OutlinedButton.icon(
-                    icon: const Icon(Icons.person_search_outlined),
-                    label: Text(caption, overflow: TextOverflow.ellipsis),
-                    onPressed: () => _chooseSaleCustomer(docs),
-                  );
+                          : '${selected.first.data['name']} · ${selected.first.data['phone'] ?? ''}';
+                  return Column(children: [
+                    OutlinedButton.icon(
+                      icon: const Icon(Icons.person_search_outlined),
+                      label: Text(caption, overflow: TextOverflow.ellipsis),
+                      onPressed: () => _chooseSaleCustomer(docs),
+                    ),
+                    if (s.hasError || remote == null)
+                      const Align(
+                          alignment: Alignment.centerLeft,
+                          child: Text(
+                              'Đang dùng danh sách đã lưu trên thiết bị.')),
+                  ]);
                 }
                 return Column(children: [
                   DropdownButtonFormField<String>(
@@ -367,7 +442,7 @@ class _BookkeepingState extends State<BookkeepingScreen> {
                     items: docs
                         .map((e) => DropdownMenuItem(
                             value: e.id,
-                            child: Text('${e.data()['name'] ?? e.id}')))
+                            child: Text('${e.data['name'] ?? e.id}')))
                         .toList(),
                     onChanged: (v) => setState(() => partyId = v),
                   ),
@@ -379,6 +454,11 @@ class _BookkeepingState extends State<BookkeepingScreen> {
                           icon: const Icon(Icons.person_add_alt_1_outlined),
                           label: const Text('Thêm nhà cung cấp')),
                     ),
+                  if (s.hasError || remote == null)
+                    const Align(
+                        alignment: Alignment.centerLeft,
+                        child:
+                            Text('Đang dùng danh sách đã lưu trên thiết bị.')),
                 ]);
               }),
           const SizedBox(height: 12),
@@ -399,14 +479,13 @@ class _BookkeepingState extends State<BookkeepingScreen> {
           StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
               stream: FamilyApi.collection('products').snapshots(),
               builder: (ctx, s) {
-                final docs = s.data?.docs ?? [];
-                if (s.hasError) {
-                  return Padding(
-                    padding: const EdgeInsets.all(12),
-                    child: Text('Không tải được danh mục hải sản: ${s.error}'),
-                  );
-                }
-                if (s.hasData && docs.isEmpty) {
+                final remote = s.data?.docs;
+                final docs = remote != null && remote.isNotEmpty
+                    ? remote.map((d) => _MasterRecord(d.id, d.data())).toList()
+                    : _cachedProducts;
+                if (remote == null && !_cacheLoaded)
+                  return const LinearProgressIndicator();
+                if (docs.isEmpty) {
                   return Card(
                     child: Padding(
                       padding: const EdgeInsets.all(16),
@@ -430,10 +509,13 @@ class _BookkeepingState extends State<BookkeepingScreen> {
                   stream: FamilyApi.collection('stock').snapshots(),
                   builder: (context, stockSnapshot) {
                     final stockDocs = stockSnapshot.data?.docs ?? [];
-                    final quantities = {
-                      for (final d in stockDocs)
-                        d.id: (d.data()['qtyMilli'] as num?)?.toInt() ?? 0
-                    };
+                    final quantities = stockSnapshot.hasData &&
+                            stockDocs.isNotEmpty
+                        ? {
+                            for (final d in stockDocs)
+                              d.id: (d.data()['qtyMilli'] as num?)?.toInt() ?? 0
+                          }
+                        : _cachedStock;
                     final selectableDocs = kind == 'sale'
                         ? docs
                             .where((d) =>
@@ -464,7 +546,10 @@ class _BookkeepingState extends State<BookkeepingScreen> {
                                         child: Text(
                                           lines[i].product == null
                                               ? 'Tìm và chọn hải sản'
-                                              : '${docs.firstWhere((d) => d.id == lines[i].product).data()['name']}',
+                                              : (docs.any((d) =>
+                                                      d.id == lines[i].product)
+                                                  ? '${docs.firstWhere((d) => d.id == lines[i].product).data['name']}'
+                                                  : 'Mặt hàng đã chọn'),
                                           overflow: TextOverflow.ellipsis,
                                         )),
                                     onPressed: selectableDocs.isEmpty
@@ -523,11 +608,18 @@ class _BookkeepingState extends State<BookkeepingScreen> {
                                 ]))),
                       if (kind == 'sale' &&
                           selectableDocs.isEmpty &&
-                          stockSnapshot.hasData)
+                          (stockSnapshot.hasData || _cacheLoaded))
                         const Padding(
                             padding: EdgeInsets.all(12),
                             child: Text(
                                 'Chưa có hải sản nào vừa được nhập và còn tồn.')),
+                      if (s.hasError ||
+                          remote == null ||
+                          stockSnapshot.hasError)
+                        const Align(
+                            alignment: Alignment.centerLeft,
+                            child: Text(
+                                'Đang dùng danh mục và tồn kho đã lưu trên thiết bị.')),
                       TextButton.icon(
                           onPressed: () =>
                               setState(() => lines.add(LineDraft())),
@@ -589,6 +681,14 @@ class LineDraft {
   }
 }
 
+class _MasterRecord {
+  final String id;
+  final Map<String, dynamic> data;
+  const _MasterRecord(this.id, this.data);
+  factory _MasterRecord.fromMap(Map<String, dynamic> row) =>
+      _MasterRecord('${row['id']}', Map<String, dynamic>.from(row));
+}
+
 class _CustomerChoice {
   final String? id;
   final String query;
@@ -597,7 +697,7 @@ class _CustomerChoice {
 }
 
 class _OrderCustomerPicker extends StatefulWidget {
-  final List<QueryDocumentSnapshot<Map<String, dynamic>>> customers;
+  final List<_MasterRecord> customers;
   final Map<String, int> counts;
   const _OrderCustomerPicker({required this.customers, required this.counts});
   @override
@@ -610,8 +710,8 @@ class _OrderCustomerPickerState extends State<_OrderCustomerPicker> {
   Widget build(BuildContext context) {
     final matches = widget.customers
         .where((d) => CustomerSearch.matches(
-              '${d.data()['name'] ?? ''}',
-              '${d.data()['phone'] ?? ''}',
+              '${d.data['name'] ?? ''}',
+              '${d.data['phone'] ?? ''}',
               query,
             ))
         .toList();
@@ -638,9 +738,9 @@ class _OrderCustomerPickerState extends State<_OrderCustomerPicker> {
                 ListTile(
                   leading:
                       const CircleAvatar(child: Icon(Icons.person_outline)),
-                  title: Text('${customer.data()['name'] ?? ''}'),
+                  title: Text('${customer.data['name'] ?? ''}'),
                   subtitle: Text(
-                      '${customer.data()['phone'] ?? 'Chưa có số điện thoại'}  ·  ${widget.counts[customer.id] ?? 0} lần mua'),
+                      '${customer.data['phone'] ?? 'Chưa có số điện thoại'}  ·  ${widget.counts[customer.id] ?? 0} lần mua'),
                   onTap: () => Navigator.pop(
                       context, _CustomerChoice.existing(customer.id)),
                 ),
@@ -666,7 +766,7 @@ class _OrderCustomerPickerState extends State<_OrderCustomerPicker> {
 }
 
 class _ProductPicker extends StatefulWidget {
-  final List<QueryDocumentSnapshot<Map<String, dynamic>>> products;
+  final List<_MasterRecord> products;
   final String kind;
   const _ProductPicker({required this.products, required this.kind});
   @override
@@ -678,11 +778,11 @@ class _ProductPickerState extends State<_ProductPicker> {
   @override
   Widget build(BuildContext context) {
     final matches = widget.products
-        .where((d) =>
-            CustomerSearch.matches('${d.data()['name'] ?? ''}', '', query))
+        .where(
+            (d) => CustomerSearch.matches('${d.data['name'] ?? ''}', '', query))
         .toList()
       ..sort((a, b) =>
-          '${a.data()['name'] ?? ''}'.compareTo('${b.data()['name'] ?? ''}'));
+          '${a.data['name'] ?? ''}'.compareTo('${b.data['name'] ?? ''}'));
     return SafeArea(
         child: Padding(
       padding: EdgeInsets.fromLTRB(
@@ -705,7 +805,7 @@ class _ProductPickerState extends State<_ProductPicker> {
                     : ListView.builder(
                         itemCount: matches.length,
                         itemBuilder: (context, index) {
-                          final doc = matches[index], data = doc.data();
+                          final doc = matches[index], data = doc.data;
                           final unit = '${data['baseUnit'] ?? 'kg'}';
                           final buy =
                               (data['lastPurchaseVnd'] as num?)?.round() ?? 0;

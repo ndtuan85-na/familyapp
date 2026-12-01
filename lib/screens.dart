@@ -6,6 +6,7 @@ import 'balance_screen.dart';
 import 'order_management_screen.dart';
 import 'delivery_planner_screen.dart';
 import 'expense_management_screen.dart';
+import 'pending_sync_screen.dart';
 import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:intl/intl.dart';
@@ -108,6 +109,7 @@ class _HomeState extends State<HomeScreen> {
                   _onlineAction('Công nợ & thu/trả', Icons.account_balance_wallet_outlined, () => Navigator.push(context, MaterialPageRoute(builder: (_) => const BalanceScreen()))),
                   _onlineAction('Theo dõi phiếu nhập/xuất', Icons.fact_check_outlined, () => Navigator.push(context, MaterialPageRoute(builder: (_) => const OrderManagementScreen()))),
                   _onlineAction('Chi phí & lợi nhuận', Icons.query_stats_outlined, () => Navigator.push(context, MaterialPageRoute(builder: (_) => const ExpenseManagementScreen()))),
+                  _onlineAction('Phiếu chờ đồng bộ', Icons.cloud_upload_outlined, () => Navigator.push(context, MaterialPageRoute(builder: (_) => const PendingSyncScreen()))),
                   _onlineAction('Lập phiếu nhập/bán', Icons.add_shopping_cart, () => Navigator.push(context, MaterialPageRoute(builder: (_) => const BookkeepingScreen())), primary: true),
                 ],
               );
