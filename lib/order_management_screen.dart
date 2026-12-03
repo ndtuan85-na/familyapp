@@ -17,9 +17,36 @@ class OrderManagementScreen extends StatefulWidget {
 
 class _OrderManagementScreenState extends State<OrderManagementScreen> {
   String kind = 'purchase';
-  String status = 'pending';
+  String status = 'all';
+  String dateMode = 'today';
+  DateTime dateFrom = DateUtils.dateOnly(DateTime.now());
+  DateTime dateTo = DateUtils.dateOnly(DateTime.now());
   final Set<String> busyIds = {};
   final Set<String> selectedIds = {};
+
+  String _dateLabel(DateTime value) => DateFormat('dd/MM/yyyy').format(value);
+
+  Future<void> _pickDate({required bool end}) async {
+    final picked = await showDatePicker(
+      context: context,
+      initialDate: end ? dateTo : dateFrom,
+      firstDate: DateTime(2000),
+      lastDate: DateTime(2100),
+    );
+    if (picked == null || !mounted) return;
+    setState(() {
+      final day = DateUtils.dateOnly(picked);
+      if (dateMode == 'day') {
+        dateFrom = day;
+        dateTo = day;
+      } else if (end) {
+        dateTo = day.isBefore(dateFrom) ? dateFrom : day;
+      } else {
+        dateFrom = day;
+        if (dateTo.isBefore(day)) dateTo = day;
+      }
+    });
+  }
 
   Future<void> _act(String id, bool confirm) async {
     if (busyIds.contains(id)) return;
@@ -30,10 +57,9 @@ class _OrderManagementScreenState extends State<OrderManagementScreen> {
       selectedIds.remove(id);
       if (mounted)
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-            content:
-                Text(synced
-                    ? (confirm ? 'Đã xác nhận và ghi sổ.' : 'Đã hủy phiếu.')
-                    : 'Đã lưu thao tác trên thiết bị; sẽ đồng bộ khi có mạng.')));
+            content: Text(synced
+                ? (confirm ? 'Đã xác nhận và ghi sổ.' : 'Đã hủy phiếu.')
+                : 'Đã lưu thao tác trên thiết bị; sẽ đồng bộ khi có mạng.')));
     } catch (e) {
       if (mounted)
         ScaffoldMessenger.of(context).showSnackBar(
@@ -58,9 +84,12 @@ class _OrderManagementScreenState extends State<OrderManagementScreen> {
     final failedIds = <String>{};
     for (final doc in selected) {
       try {
-        final synced = await CloudSync.instance.queueOrderAction('confirmOrder', doc.id);
-        if (synced) completed++;
-        else queued++;
+        final synced =
+            await CloudSync.instance.queueOrderAction('confirmOrder', doc.id);
+        if (synced)
+          completed++;
+        else
+          queued++;
       } catch (e) {
         failedIds.add(doc.id);
       }
@@ -68,14 +97,16 @@ class _OrderManagementScreenState extends State<OrderManagementScreen> {
     if (!mounted) return;
     setState(() {
       busyIds.removeAll(selected.map((d) => d.id));
-      selectedIds.removeAll(selected.map((d) => d.id).where((id) => !failedIds.contains(id)));
+      selectedIds.removeAll(
+          selected.map((d) => d.id).where((id) => !failedIds.contains(id)));
     });
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(
         content: Text([
-          if (completed > 0) 'Đã đồng bộ $completed phiếu',
-          if (queued > 0) 'Đã lưu $queued phiếu trên thiết bị để đồng bộ khi có mạng',
-          if (failedIds.isNotEmpty) '${failedIds.length} phiếu cần xử lý lại',
-        ].join('; '))));
+      if (completed > 0) 'Đã đồng bộ $completed phiếu',
+      if (queued > 0)
+        'Đã lưu $queued phiếu trên thiết bị để đồng bộ khi có mạng',
+      if (failedIds.isNotEmpty) '${failedIds.length} phiếu cần xử lý lại',
+    ].join('; '))));
   }
 
   Future<bool> _ask(String title, String body) async =>
@@ -121,26 +152,87 @@ class _OrderManagementScreenState extends State<OrderManagementScreen> {
               selected: {kind},
               onSelectionChanged: (v) => setState(() {
                 kind = v.first;
+                status = kind == 'sale' ? 'pending' : 'all';
                 selectedIds.clear();
               }),
             )),
-        Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
-            child: SegmentedButton<String>(
-              segments: const [
-                ButtonSegment(value: 'pending', label: Text('Chờ xác nhận')),
-                ButtonSegment(value: 'confirmed', label: Text('Đã xác nhận')),
-                ButtonSegment(value: 'cancelled', label: Text('Đã hủy')),
-              ],
-              selected: {status},
-              onSelectionChanged: (v) => setState(() {
-                status = v.first;
-                selectedIds.clear();
-              }),
-            )),
+        Card(
+          margin: const EdgeInsets.fromLTRB(12, 2, 12, 6),
+          child: Padding(
+            padding: const EdgeInsets.all(10),
+            child:
+                Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              const Text('Lọc theo ngày lập phiếu',
+                  style: TextStyle(fontWeight: FontWeight.w700)),
+              const SizedBox(height: 4),
+              Wrap(spacing: 8, runSpacing: 4, children: [
+                ChoiceChip(
+                  label: const Text('Hôm nay'),
+                  selected: dateMode == 'today',
+                  onSelected: (_) => setState(() {
+                    dateMode = 'today';
+                    dateFrom = DateUtils.dateOnly(DateTime.now());
+                    dateTo = dateFrom;
+                  }),
+                ),
+                ChoiceChip(
+                  label: const Text('Một ngày'),
+                  selected: dateMode == 'day',
+                  onSelected: (_) => setState(() {
+                    dateMode = 'day';
+                    dateTo = dateFrom;
+                  }),
+                ),
+                ChoiceChip(
+                  label: const Text('Khoảng ngày'),
+                  selected: dateMode == 'range',
+                  onSelected: (_) => setState(() => dateMode = 'range'),
+                ),
+              ]),
+              if (dateMode != 'today')
+                Wrap(spacing: 8, children: [
+                  OutlinedButton.icon(
+                    onPressed: () => _pickDate(end: false),
+                    icon: const Icon(Icons.calendar_today_outlined, size: 18),
+                    label: Text(dateMode == 'range'
+                        ? 'Từ ${_dateLabel(dateFrom)}'
+                        : _dateLabel(dateFrom)),
+                  ),
+                  if (dateMode == 'range')
+                    OutlinedButton.icon(
+                      onPressed: () => _pickDate(end: true),
+                      icon: const Icon(Icons.event_outlined, size: 18),
+                      label: Text('Đến ${_dateLabel(dateTo)}'),
+                    ),
+                ]),
+              if (kind == 'sale')
+                const Text('Chỉ hiển thị đơn chưa xuất/chưa giao cho khách.'),
+            ]),
+          ),
+        ),
+        if (kind == 'purchase')
+          Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+              child: SegmentedButton<String>(
+                segments: const [
+                  ButtonSegment(value: 'all', label: Text('Tất cả')),
+                  ButtonSegment(value: 'pending', label: Text('Chờ xác nhận')),
+                  ButtonSegment(value: 'confirmed', label: Text('Đã xác nhận')),
+                  ButtonSegment(value: 'cancelled', label: Text('Đã hủy')),
+                ],
+                selected: {status},
+                onSelectionChanged: (v) => setState(() {
+                  status = v.first;
+                  selectedIds.clear();
+                }),
+              )),
         Expanded(
             child: StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
-          stream: FamilyApi.collection('orders').snapshots(),
+          stream: (kind == 'sale'
+                  ? FamilyApi.collection('orders')
+                      .where('status', isEqualTo: 'pending')
+                  : FamilyApi.collection('orders'))
+              .snapshots(),
           builder: (context, snapshot) {
             if (snapshot.hasError)
               return Center(
@@ -148,28 +240,42 @@ class _OrderManagementScreenState extends State<OrderManagementScreen> {
                       'Không tải được danh sách phiếu: ${snapshot.error}'));
             if (!snapshot.hasData)
               return const Center(child: CircularProgressIndicator());
-            final rows = snapshot.data!.docs
-                .where((d) =>
-                    d.data()['kind'] == kind && d.data()['status'] == status)
-                .toList();
-            rows.sort((a, b) => (_orderTime(a.data()['scheduledAt']) ??
-                    DateTime(0))
-                .compareTo(_orderTime(b.data()['scheduledAt']) ?? DateTime(0)));
-            if (status != 'pending')
-              rows.sort((a, b) => (_orderTime(b.data()['confirmedAt'] ??
-                          b.data()['cancelledAt'] ??
-                          b.data()['createdAt']) ??
-                      DateTime(0))
-                  .compareTo(_orderTime(a.data()['confirmedAt'] ??
-                          a.data()['cancelledAt'] ??
-                          a.data()['createdAt']) ??
-                      DateTime(0)));
+            final start = dateFrom;
+            final endExclusive = dateTo.add(const Duration(days: 1));
+            final rows = snapshot.data!.docs.where((d) {
+              final row = d.data();
+              if (row['kind'] != kind) return false;
+              final rowStatus = '${row['status'] ?? ''}';
+              if (kind == 'sale' && rowStatus != 'pending') return false;
+              if (kind == 'purchase' && status != 'all' && rowStatus != status)
+                return false;
+              // Use creation time for day/range reporting. Legacy rows without
+              // createdAt fall back to their scheduled receive/delivery time.
+              final when = _orderTime(row['createdAt']) ??
+                  _orderTime(row['scheduledAt']);
+              return when != null &&
+                  !when.isBefore(start) &&
+                  when.isBefore(endExclusive);
+            }).toList();
+            rows.sort((a, b) {
+              final aTime = _orderTime(a.data()['createdAt']) ??
+                  _orderTime(a.data()['scheduledAt']) ??
+                  DateTime(0);
+              final bTime = _orderTime(b.data()['createdAt']) ??
+                  _orderTime(b.data()['scheduledAt']) ??
+                  DateTime(0);
+              return kind == 'sale'
+                  ? (_orderTime(a.data()['scheduledAt']) ?? DateTime(0))
+                      .compareTo(
+                          _orderTime(b.data()['scheduledAt']) ?? DateTime(0))
+                  : bTime.compareTo(aTime);
+            });
             if (rows.isEmpty)
               return Center(
-                  child: Text(status == 'pending'
-                      ? 'Chưa có phiếu nào đang chờ.'
-                      : 'Chưa có phiếu trong mục này.'));
-            final showBulk = status == 'pending' && selectedIds.isNotEmpty;
+                  child: Text(kind == 'sale'
+                      ? 'Không có đơn chưa giao trong ngày/khoảng ngày này.'
+                      : 'Không có phiếu nhập trong ngày/khoảng ngày này.'));
+            final showBulk = selectedIds.isNotEmpty;
             return ListView.builder(
                 padding: const EdgeInsets.all(12),
                 itemCount: rows.length + (showBulk ? 1 : 0),
@@ -195,101 +301,126 @@ class _OrderManagementScreenState extends State<OrderManagementScreen> {
                   final doc = rows[i - (showBulk ? 1 : 0)], row = doc.data();
                   final scheduled = _orderTime(row['scheduledAt']);
                   final lines = (row['lines'] as List?) ?? const [];
+                  final rowStatus = '${row['status'] ?? ''}';
+                  final isPending = rowStatus == 'pending';
                   final total = (row['grossVnd'] as num?)?.toInt() ?? 0;
                   final net = total +
                       ((row['feeVnd'] as num?)?.toInt() ?? 0) -
                       ((row['discountVnd'] as num?)?.toInt() ?? 0);
-                  final overdue = status == 'pending' &&
+                  final created = _orderTime(row['createdAt']) ?? scheduled;
+                  final overdue = isPending &&
                       scheduled != null &&
                       scheduled.isBefore(DateTime.now());
                   return Card(
-                      child: Padding(
-                          padding: const EdgeInsets.all(14),
-                          child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Row(children: [
-                                  if (status == 'pending')
-                                    Checkbox(
-                                        value: selectedIds.contains(doc.id),
-                                        onChanged: (value) => setState(() {
-                                              if (value == true) {
-                                                selectedIds.add(doc.id);
-                                              } else {
-                                                selectedIds.remove(doc.id);
-                                              }
-                                            }))
-                                  else
-                                    const Icon(Icons.receipt_long_outlined),
-                                  Expanded(
-                                      child: Text(
-                                          '${row['counterpartyName'] ?? 'Đối tác'}',
-                                          style: Theme.of(context)
-                                              .textTheme
-                                              .titleMedium)),
-                                  if (overdue)
-                                    const Chip(
-                                        avatar: Icon(
-                                            Icons.warning_amber_rounded,
-                                            size: 18),
-                                        label: Text('Quá giờ'))
-                                ]),
-                                const SizedBox(height: 4),
-                                Text(
-                                    '${kind == 'purchase' ? 'Dự kiến nhập' : 'Dự kiến xuất'}: ${scheduled == null ? 'Chưa đặt lịch' : DateFormat('dd/MM/yyyy HH:mm').format(scheduled)}'),
-                                const Divider(height: 18),
-                                for (final line in lines)
-                                  Text(
-                                      '• ${line['productName'] ?? line['productId']}  ${line['quantityMilli'] is num ? ((line['quantityMilli'] as num).toDouble() / 1000).toStringAsFixed(3).replaceAll(RegExp(r'\.0+$'), '') : ''} ${line['unit'] ?? ''} × ${_orderMoney(line['unitPrice'])}'),
-                                const SizedBox(height: 8),
-                                Text(
-                                    '${lines.length} mặt hàng · Tổng ${_orderMoney(net)}',
-                                    style: const TextStyle(
-                                        fontWeight: FontWeight.w700)),
-                                if (status == 'pending') ...[
-                                  const SizedBox(height: 8),
-                                  Wrap(
-                                      alignment: WrapAlignment.end,
-                                      spacing: 8,
-                                      children: [
-                                        TextButton.icon(
-                                            onPressed: busyIds.contains(doc.id)
-                                                ? null
-                                                : () async {
-                                                    if (await _ask('Hủy phiếu?',
-                                                        'Phiếu chưa được ghi vào kho hay công nợ.'))
-                                                      _act(doc.id, false);
-                                                  },
-                                            icon: const Icon(Icons.close),
-                                            label: const Text('Hủy')),
-                                        FilledButton.icon(
-                                            onPressed: busyIds.contains(doc.id)
-                                                ? null
-                                                : () async {
-                                                    if (await _ask(
-                                                        kind == 'purchase'
-                                                            ? 'Xác nhận đã nhập?'
-                                                            : 'Xác nhận đã xuất?',
-                                                        'Sau khi xác nhận, phiếu sẽ cập nhật tồn kho, công nợ và sổ giao dịch.'))
-                                                      _act(doc.id, true);
-                                                  },
-                                            icon: Icon(kind == 'purchase'
-                                                ? Icons.inventory_2_outlined
-                                                : Icons
-                                                    .local_shipping_outlined),
-                                            label: Text(busyIds.contains(doc.id)
-                                                ? 'Đang ghi…'
-                                                : kind == 'purchase'
-                                                    ? 'Xác nhận đã nhập'
-                                                    : 'Xác nhận đã xuất')),
-                                      ]),
-                                ] else if (status == 'confirmed')
-                                  Text(
-                                      'Đã xác nhận lúc ${DateFormat('dd/MM/yyyy HH:mm').format(_orderTime(row['confirmedAt']) ?? DateTime.now())}',
-                                      style: Theme.of(context)
-                                          .textTheme
-                                          .bodySmall),
-                              ])));
+                      child: ExpansionTile(
+                    leading: isPending
+                        ? Checkbox(
+                            value: selectedIds.contains(doc.id),
+                            onChanged: (value) => setState(() {
+                                  if (value == true) {
+                                    selectedIds.add(doc.id);
+                                  } else {
+                                    selectedIds.remove(doc.id);
+                                  }
+                                }))
+                        : Icon(rowStatus == 'confirmed'
+                            ? Icons.receipt_long_outlined
+                            : Icons.cancel_outlined),
+                    title: Text('${row['counterpartyName'] ?? 'Đối tác'}',
+                        style: const TextStyle(fontWeight: FontWeight.w700)),
+                    subtitle: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                              'Ngày lập: ${created == null ? '—' : DateFormat('dd/MM/yyyy HH:mm').format(created)}'),
+                          Text(
+                              '${lines.length} mặt hàng · Tổng ${_orderMoney(net)}'),
+                          if (kind == 'sale')
+                            Text(overdue
+                                ? 'Chưa giao · Quá giờ hẹn'
+                                : 'Chưa xuất/chưa giao'),
+                        ]),
+                    childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+                    children: [
+                      Align(
+                        alignment: Alignment.centerLeft,
+                        child: Text(
+                            '${kind == 'purchase' ? 'Ngày nhập dự kiến' : 'Ngày giao dự kiến'}: ${scheduled == null ? 'Chưa đặt lịch' : DateFormat('dd/MM/yyyy HH:mm').format(scheduled)}'),
+                      ),
+                      if (kind == 'purchase' && rowStatus == 'confirmed')
+                        Align(
+                          alignment: Alignment.centerLeft,
+                          child: Text(
+                              'Ngày nhập thực tế: ${DateFormat('dd/MM/yyyy HH:mm').format(_orderTime(row['confirmedAt']) ?? DateTime.now())}'),
+                        ),
+                      const Divider(),
+                      for (final line in lines)
+                        ListTile(
+                          contentPadding: EdgeInsets.zero,
+                          leading: const Icon(Icons.set_meal_outlined),
+                          title: Text(
+                              '${line['productName'] ?? line['productId']}'),
+                          subtitle: Text(
+                            'Số lượng: ${line['quantityMilli'] is num ? ((line['quantityMilli'] as num).toDouble() / 1000).toStringAsFixed(3).replaceAll(RegExp(r'\.0+$'), '') : '0'} · Đơn vị: ${line['unit'] ?? ''}',
+                          ),
+                          trailing: Text(
+                            '${kind == 'sale' ? 'Giá bán' : 'Giá nhập'}\n${_orderMoney(line['unitPrice'])} / ${line['unit'] ?? ''}',
+                            textAlign: TextAlign.end,
+                          ),
+                        ),
+                      if (isPending) ...[
+                        const SizedBox(height: 6),
+                        Wrap(
+                            alignment: WrapAlignment.end,
+                            spacing: 8,
+                            children: [
+                              TextButton.icon(
+                                onPressed: busyIds.contains(doc.id)
+                                    ? null
+                                    : () async {
+                                        if (await _ask('Hủy phiếu?',
+                                            'Phiếu chưa được ghi vào kho hay công nợ.')) {
+                                          _act(doc.id, false);
+                                        }
+                                      },
+                                icon: const Icon(Icons.close),
+                                label: const Text('Hủy'),
+                              ),
+                              FilledButton.icon(
+                                onPressed: busyIds.contains(doc.id)
+                                    ? null
+                                    : () async {
+                                        if (await _ask(
+                                          kind == 'purchase'
+                                              ? 'Xác nhận đã nhập?'
+                                              : 'Xác nhận đã xuất?',
+                                          'Sau khi xác nhận, phiếu sẽ cập nhật tồn kho, công nợ và sổ giao dịch.',
+                                        )) {
+                                          _act(doc.id, true);
+                                        }
+                                      },
+                                icon: Icon(kind == 'purchase'
+                                    ? Icons.inventory_2_outlined
+                                    : Icons.local_shipping_outlined),
+                                label: Text(busyIds.contains(doc.id)
+                                    ? 'Đang ghi…'
+                                    : kind == 'purchase'
+                                        ? 'Xác nhận đã nhập'
+                                        : 'Xác nhận đã xuất'),
+                              ),
+                            ]),
+                      ] else if (rowStatus == 'confirmed')
+                        Align(
+                          alignment: Alignment.centerLeft,
+                          child: Text(
+                              'Đã xác nhận lúc ${DateFormat('dd/MM/yyyy HH:mm').format(_orderTime(row['confirmedAt']) ?? DateTime.now())}'),
+                        )
+                      else
+                        const Align(
+                            alignment: Alignment.centerLeft,
+                            child: Text('Đã hủy phiếu')),
+                    ],
+                  ));
                 });
           },
         )),
