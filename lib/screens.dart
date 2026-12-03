@@ -330,22 +330,47 @@ class _HomeState extends State<HomeScreen> {
     var remember = email.text.isNotEmpty && password.text.isNotEmpty;
     var obscure = true;
     var signingIn = false;
+    var signedInUser = CloudSync.instance.currentUser;
+    var signedInHousehold = CloudSync.instance.householdId;
     await showDialog<void>(context: context, builder: (dialogContext) => StatefulBuilder(
       builder: (context, setDialogState) => AlertDialog(title: const Text('Đồng bộ gia đình'), content: Column(mainAxisSize: MainAxisSize.min, children: [
-        Text(CloudSync.instance.ready
-            ? (CloudSync.instance.sessionRestoreError == null
-                ? 'Đăng nhập tài khoản đã được quản trị viên cấp quyền.'
-                : 'Firebase đã kết nối, nhưng chưa khôi phục được phiên đăng nhập cũ. Hãy đăng nhập lại.\n${CloudSync.instance.sessionRestoreError}')
-            : 'Firebase chưa khởi tạo được. Ứng dụng vẫn dùng offline được.\n${CloudSync.instance.initializationError ?? 'Chưa có thông tin lỗi; hãy tải lại ứng dụng.'}',
-          style: TextStyle(
-            color: CloudSync.instance.ready ? null : Theme.of(context).colorScheme.error,
-            fontSize: 13,
+        if (signedInUser != null) ...[
+          Text('Đã đăng nhập: ${signedInUser!.email ?? signedInUser!.uid}'),
+          Text(signedInHousehold == null
+              ? 'Tài khoản chưa được liên kết với hộ gia đình.'
+              : 'Mã hộ gia đình: $signedInHousehold'),
+        ] else ...[
+          Text(CloudSync.instance.ready
+              ? (CloudSync.instance.sessionRestoreError == null
+                  ? 'Đăng nhập tài khoản đã được quản trị viên cấp quyền.'
+                  : 'Firebase đã kết nối, nhưng chưa khôi phục được phiên đăng nhập cũ. Hãy đăng nhập lại.\n${CloudSync.instance.sessionRestoreError}')
+              : 'Firebase chưa khởi tạo được. Ứng dụng vẫn dùng offline được.\n${CloudSync.instance.initializationError ?? 'Chưa có thông tin lỗi; hãy tải lại ứng dụng.'}',
+            style: TextStyle(
+              color: CloudSync.instance.ready ? null : Theme.of(context).colorScheme.error,
+              fontSize: 13,
+            ),
           ),
-        ),
-        TextField(controller: email, keyboardType: TextInputType.emailAddress, decoration: const InputDecoration(labelText: 'Email')),
-        TextField(controller: password, obscureText: obscure, decoration: InputDecoration(labelText: 'Mật khẩu', suffixIcon: IconButton(icon: Icon(obscure ? Icons.visibility_outlined : Icons.visibility_off_outlined), onPressed: () => setDialogState(() => obscure = !obscure)))),
-        CheckboxListTile(contentPadding: EdgeInsets.zero, value: remember, onChanged: (value) => setDialogState(() => remember = value ?? false), title: const Text('Ghi nhớ email và mật khẩu'), subtitle: const Text('Chỉ lưu trên thiết bị/trình duyệt này.'), controlAffinity: ListTileControlAffinity.leading),
+          TextField(controller: email, keyboardType: TextInputType.emailAddress, decoration: const InputDecoration(labelText: 'Email')),
+          TextField(controller: password, obscureText: obscure, decoration: InputDecoration(labelText: 'Mật khẩu', suffixIcon: IconButton(icon: Icon(obscure ? Icons.visibility_outlined : Icons.visibility_off_outlined), onPressed: () => setDialogState(() => obscure = !obscure)))),
+          CheckboxListTile(contentPadding: EdgeInsets.zero, value: remember, onChanged: (value) => setDialogState(() => remember = value ?? false), title: const Text('Ghi nhớ email và mật khẩu'), subtitle: const Text('Chỉ lưu trên thiết bị/trình duyệt này.'), controlAffinity: ListTileControlAffinity.leading),
+        ],
       ]), actions: [TextButton(onPressed: signingIn ? null : () => Navigator.pop(dialogContext), child: const Text('Đóng')),
+        if (signedInUser != null)
+          TextButton(onPressed: signingIn ? null : () async {
+            setDialogState(() => signingIn = true);
+            try {
+              await CloudSync.instance.logout();
+              setDialogState(() {
+                signedInUser = null;
+                signedInHousehold = null;
+                signingIn = false;
+              });
+            } catch (e) {
+              setDialogState(() => signingIn = false);
+              if (mounted) _message('Không đăng xuất được: $e');
+            }
+          }, child: Text(signingIn ? 'Đang đăng xuất…' : 'Đăng xuất'))
+        else
         FilledButton(onPressed: signingIn ? null : () async {
           setDialogState(() => signingIn = true);
           try {
@@ -357,8 +382,15 @@ class _HomeState extends State<HomeScreen> {
               await prefs.remove('familyapp.saved_email');
               await prefs.remove('familyapp.saved_password');
             }
-            if (dialogContext.mounted) Navigator.pop(dialogContext);
-            if (mounted) _message('Đã đăng nhập và đồng bộ.');
+            setDialogState(() {
+              signedInUser = CloudSync.instance.currentUser;
+              signedInHousehold = CloudSync.instance.householdId;
+              signingIn = false;
+            });
+            if (signedInHousehold != null && dialogContext.mounted) {
+              Navigator.pop(dialogContext);
+              if (mounted) _message('Đã đăng nhập và đồng bộ.');
+            }
           } catch(e) {
             setDialogState(() => signingIn = false);
             if (mounted) _message('$e');

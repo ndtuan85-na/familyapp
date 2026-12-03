@@ -81,8 +81,12 @@ class CloudSync {
       sessionRestoreError = null;
       final credential = await FirebaseAuth.instance
           .signInWithEmailAndPassword(email: email, password: password);
-      _authUser = credential.user;
-      await _attachMember(credential.user!.uid);
+      final user = credential.user;
+      if (user == null) {
+        throw StateError('Firebase xác thực thành công nhưng không trả về tài khoản người dùng.');
+      }
+      _authUser = user;
+      await _attachMember(user.uid);
     } on FirebaseAuthException catch (e) {
       if (e.code == 'unauthorized-domain') {
         throw StateError(
@@ -98,6 +102,7 @@ class CloudSync {
     final hid = member.data()?['householdId'];
     if (hid is! String || hid.isEmpty) {
       await FirebaseAuth.instance.signOut();
+      _authUser = null;
       throw StateError('Tài khoản chưa được cấp quyền tham gia hộ gia đình.');
     }
     householdId = hid;
