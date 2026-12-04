@@ -126,6 +126,179 @@ class _OrderManagementScreenState extends State<OrderManagementScreen> {
               )) ??
       false;
 
+  Widget _partyTile(
+      List<QueryDocumentSnapshot<Map<String, dynamic>>> partyOrders) {
+    final first = partyOrders.first.data();
+    final partyName = '${first['counterpartyName'] ?? 'Đối tác'}';
+    final total = partyOrders.fold<int>(0, (subtotal, doc) {
+      final row = doc.data();
+      return subtotal +
+          ((row['grossVnd'] as num?)?.toInt() ?? 0) +
+          ((row['feeVnd'] as num?)?.toInt() ?? 0) -
+          ((row['discountVnd'] as num?)?.toInt() ?? 0);
+    });
+    return Card(
+      clipBehavior: Clip.antiAlias,
+      child: ExpansionTile(
+        leading: Icon(kind == 'sale' ? Icons.person_outline : Icons.storefront),
+        title: Text(partyName,
+            style: const TextStyle(fontWeight: FontWeight.w700)),
+        subtitle: Text(
+            '${kind == 'sale' ? 'Khách hàng' : 'Nhà cung cấp'} · ${partyOrders.length} phiếu · Tổng ${_orderMoney(total)}'),
+        childrenPadding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
+        children: [for (final doc in partyOrders) _orderTile(doc)],
+      ),
+    );
+  }
+
+  Widget _orderTile(QueryDocumentSnapshot<Map<String, dynamic>> doc) {
+    final row = doc.data();
+    final scheduled = _orderTime(row['scheduledAt']);
+    final created = _orderTime(row['createdAt']) ?? scheduled;
+    final lines = (row['lines'] as List?) ?? const [];
+    final rowStatus = '${row['status'] ?? ''}';
+    final isPending = rowStatus == 'pending';
+    final total = (row['grossVnd'] as num?)?.toInt() ?? 0;
+    final net = total +
+        ((row['feeVnd'] as num?)?.toInt() ?? 0) -
+        ((row['discountVnd'] as num?)?.toInt() ?? 0);
+    final overdue =
+        isPending && scheduled != null && scheduled.isBefore(DateTime.now());
+    String dateText(DateTime? date) => date == null
+        ? 'Chưa xác định'
+        : DateFormat('dd/MM/yyyy HH:mm').format(date);
+
+    return Card(
+      margin: const EdgeInsets.only(top: 8),
+      child: ExpansionTile(
+        leading: isPending
+            ? Checkbox(
+                value: selectedIds.contains(doc.id),
+                onChanged: (value) => setState(() {
+                      if (value == true) {
+                        selectedIds.add(doc.id);
+                      } else {
+                        selectedIds.remove(doc.id);
+                      }
+                    }))
+            : Icon(rowStatus == 'confirmed'
+                ? Icons.receipt_long_outlined
+                : Icons.cancel_outlined),
+        title: Text(
+            'Đơn ${created == null ? 'không rõ ngày' : _dateLabel(created)}',
+            style: const TextStyle(fontWeight: FontWeight.w700)),
+        subtitle: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text('Ngày đặt: ${dateText(created)}'),
+            Text('${lines.length} mặt hàng · Tổng ${_orderMoney(net)}'),
+            if (kind == 'sale')
+              Text(overdue ? 'Chưa giao · Quá giờ hẹn' : 'Chưa xuất/chưa giao'),
+          ],
+        ),
+        childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+        children: [
+          Align(
+            alignment: Alignment.centerLeft,
+            child: Text(
+                '${kind == 'purchase' ? 'Ngày nhận hàng' : 'Ngày khách nhận'}: ${dateText(scheduled)}'),
+          ),
+          if (rowStatus == 'confirmed')
+            Align(
+              alignment: Alignment.centerLeft,
+              child: Text(
+                  '${kind == 'purchase' ? 'Ngày nhập thực tế' : 'Ngày giao thực tế'}: ${dateText(_orderTime(row['confirmedAt']))}'),
+            ),
+          const Divider(),
+          for (final value in lines)
+            if (value is Map) _lineTile(value),
+          if (isPending) ...[
+            const SizedBox(height: 6),
+            Wrap(alignment: WrapAlignment.end, spacing: 8, children: [
+              TextButton.icon(
+                onPressed: busyIds.contains(doc.id)
+                    ? null
+                    : () async {
+                        if (await _ask('Hủy phiếu?',
+                            'Phiếu chưa được ghi vào kho hay công nợ.')) {
+                          _act(doc.id, false);
+                        }
+                      },
+                icon: const Icon(Icons.close),
+                label: const Text('Hủy'),
+              ),
+              FilledButton.icon(
+                onPressed: busyIds.contains(doc.id)
+                    ? null
+                    : () async {
+                        if (await _ask(
+                          kind == 'purchase'
+                              ? 'Xác nhận đã nhập?'
+                              : 'Xác nhận đã xuất?',
+                          'Sau khi xác nhận, phiếu sẽ cập nhật tồn kho, công nợ và sổ giao dịch.',
+                        )) {
+                          _act(doc.id, true);
+                        }
+                      },
+                icon: Icon(kind == 'purchase'
+                    ? Icons.inventory_2_outlined
+                    : Icons.local_shipping_outlined),
+                label: Text(busyIds.contains(doc.id)
+                    ? 'Đang ghi…'
+                    : kind == 'purchase'
+                        ? 'Xác nhận đã nhập'
+                        : 'Xác nhận đã xuất'),
+              ),
+            ]),
+          ] else if (rowStatus == 'confirmed')
+            Align(
+              alignment: Alignment.centerLeft,
+              child: Text(
+                  'Đã xác nhận lúc ${dateText(_orderTime(row['confirmedAt']))}'),
+            )
+          else
+            const Align(
+                alignment: Alignment.centerLeft, child: Text('Đã hủy phiếu')),
+        ],
+      ),
+    );
+  }
+
+  Widget _lineTile(Map line) {
+    final quantityMilli = (line['quantityMilli'] as num?)?.toInt() ?? 0;
+    final quantity = (quantityMilli / 1000)
+        .toStringAsFixed(3)
+        .replaceAll(RegExp(r'\.0+$'), '')
+        .replaceFirst(RegExp(r'(\.\d*?)0+$'), r'$1')
+        .replaceFirst(RegExp(r'\.$'), '');
+    final unit = '${line['unit'] ?? ''}';
+    final price = (line['unitPrice'] as num?)?.toInt() ?? 0;
+    final salePrice = (line['salePriceVnd'] as num?)?.toInt();
+    final lineTotal = (line['total'] as num?)?.toInt() ??
+        ((price * quantityMilli + 500) ~/ 1000);
+    return ListTile(
+      contentPadding: EdgeInsets.zero,
+      leading: const Icon(Icons.set_meal_outlined),
+      title: Text('${line['productName'] ?? line['productId'] ?? 'Mặt hàng'}'),
+      subtitle: Padding(
+        padding: const EdgeInsets.only(top: 4),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text('Số lượng: $quantity${unit.isEmpty ? '' : ' $unit'}'),
+            Text(
+                '${kind == 'sale' ? 'Đơn giá bán' : 'Đơn giá nhập'}: ${_orderMoney(price)}${unit.isEmpty ? '' : ' / $unit'}'),
+            if (kind == 'purchase' && salePrice != null)
+              Text(
+                  'Giá bán dự kiến: ${_orderMoney(salePrice)}${unit.isEmpty ? '' : ' / $unit'}'),
+            Text('Thành tiền: ${_orderMoney(lineTotal)}',
+                style: const TextStyle(fontWeight: FontWeight.w600)),
+          ],
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     if (!CloudSync.instance.ready || CloudSync.instance.householdId == null) {
@@ -275,153 +448,44 @@ class _OrderManagementScreenState extends State<OrderManagementScreen> {
                   child: Text(kind == 'sale'
                       ? 'Không có đơn chưa giao trong ngày/khoảng ngày này.'
                       : 'Không có phiếu nhập trong ngày/khoảng ngày này.'));
+            // Group the filtered orders by customer/supplier so the first
+            // screen is easy to scan; each party can then expand their orders.
+            final groups =
+                <String, List<QueryDocumentSnapshot<Map<String, dynamic>>>>{};
+            for (final doc in rows) {
+              final row = doc.data();
+              final name = '${row['counterpartyName'] ?? 'Đối tác'}';
+              final key = '${row['counterpartyId'] ?? name}'.trim();
+              groups.putIfAbsent(key.isEmpty ? name : key, () => []).add(doc);
+            }
             final showBulk = selectedIds.isNotEmpty;
-            return ListView.builder(
-                padding: const EdgeInsets.all(12),
-                itemCount: rows.length + (showBulk ? 1 : 0),
-                itemBuilder: (context, i) {
-                  if (showBulk && i == 0)
-                    return Card(
-                        child: Padding(
-                            padding: const EdgeInsets.symmetric(
-                                horizontal: 12, vertical: 4),
-                            child: Row(children: [
-                              Text('Đã chọn ${selectedIds.length}'),
-                              const Spacer(),
-                              TextButton(
-                                  onPressed: () => setState(selectedIds.clear),
-                                  child: const Text('Bỏ chọn')),
-                              FilledButton.icon(
-                                  onPressed: busyIds.isNotEmpty
-                                      ? null
-                                      : () => _confirmSelected(rows),
-                                  icon: const Icon(Icons.done_all),
-                                  label: const Text('Xác nhận đã nhập/xuất'))
-                            ])));
-                  final doc = rows[i - (showBulk ? 1 : 0)], row = doc.data();
-                  final scheduled = _orderTime(row['scheduledAt']);
-                  final lines = (row['lines'] as List?) ?? const [];
-                  final rowStatus = '${row['status'] ?? ''}';
-                  final isPending = rowStatus == 'pending';
-                  final total = (row['grossVnd'] as num?)?.toInt() ?? 0;
-                  final net = total +
-                      ((row['feeVnd'] as num?)?.toInt() ?? 0) -
-                      ((row['discountVnd'] as num?)?.toInt() ?? 0);
-                  final created = _orderTime(row['createdAt']) ?? scheduled;
-                  final overdue = isPending &&
-                      scheduled != null &&
-                      scheduled.isBefore(DateTime.now());
-                  return Card(
-                      child: ExpansionTile(
-                    leading: isPending
-                        ? Checkbox(
-                            value: selectedIds.contains(doc.id),
-                            onChanged: (value) => setState(() {
-                                  if (value == true) {
-                                    selectedIds.add(doc.id);
-                                  } else {
-                                    selectedIds.remove(doc.id);
-                                  }
-                                }))
-                        : Icon(rowStatus == 'confirmed'
-                            ? Icons.receipt_long_outlined
-                            : Icons.cancel_outlined),
-                    title: Text('${row['counterpartyName'] ?? 'Đối tác'}',
-                        style: const TextStyle(fontWeight: FontWeight.w700)),
-                    subtitle: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                              'Ngày lập: ${created == null ? '—' : DateFormat('dd/MM/yyyy HH:mm').format(created)}'),
-                          Text(
-                              '${lines.length} mặt hàng · Tổng ${_orderMoney(net)}'),
-                          if (kind == 'sale')
-                            Text(overdue
-                                ? 'Chưa giao · Quá giờ hẹn'
-                                : 'Chưa xuất/chưa giao'),
-                        ]),
-                    childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
-                    children: [
-                      Align(
-                        alignment: Alignment.centerLeft,
-                        child: Text(
-                            '${kind == 'purchase' ? 'Ngày nhập dự kiến' : 'Ngày giao dự kiến'}: ${scheduled == null ? 'Chưa đặt lịch' : DateFormat('dd/MM/yyyy HH:mm').format(scheduled)}'),
-                      ),
-                      if (kind == 'purchase' && rowStatus == 'confirmed')
-                        Align(
-                          alignment: Alignment.centerLeft,
-                          child: Text(
-                              'Ngày nhập thực tế: ${DateFormat('dd/MM/yyyy HH:mm').format(_orderTime(row['confirmedAt']) ?? DateTime.now())}'),
-                        ),
-                      const Divider(),
-                      for (final line in lines)
-                        ListTile(
-                          contentPadding: EdgeInsets.zero,
-                          leading: const Icon(Icons.set_meal_outlined),
-                          title: Text(
-                              '${line['productName'] ?? line['productId']}'),
-                          subtitle: Text(
-                            'Số lượng: ${line['quantityMilli'] is num ? ((line['quantityMilli'] as num).toDouble() / 1000).toStringAsFixed(3).replaceAll(RegExp(r'\.0+$'), '') : '0'} · Đơn vị: ${line['unit'] ?? ''}',
-                          ),
-                          trailing: Text(
-                            '${kind == 'sale' ? 'Giá bán' : 'Giá nhập'}\n${_orderMoney(line['unitPrice'])} / ${line['unit'] ?? ''}',
-                            textAlign: TextAlign.end,
-                          ),
-                        ),
-                      if (isPending) ...[
-                        const SizedBox(height: 6),
-                        Wrap(
-                            alignment: WrapAlignment.end,
-                            spacing: 8,
-                            children: [
-                              TextButton.icon(
-                                onPressed: busyIds.contains(doc.id)
-                                    ? null
-                                    : () async {
-                                        if (await _ask('Hủy phiếu?',
-                                            'Phiếu chưa được ghi vào kho hay công nợ.')) {
-                                          _act(doc.id, false);
-                                        }
-                                      },
-                                icon: const Icon(Icons.close),
-                                label: const Text('Hủy'),
-                              ),
-                              FilledButton.icon(
-                                onPressed: busyIds.contains(doc.id)
-                                    ? null
-                                    : () async {
-                                        if (await _ask(
-                                          kind == 'purchase'
-                                              ? 'Xác nhận đã nhập?'
-                                              : 'Xác nhận đã xuất?',
-                                          'Sau khi xác nhận, phiếu sẽ cập nhật tồn kho, công nợ và sổ giao dịch.',
-                                        )) {
-                                          _act(doc.id, true);
-                                        }
-                                      },
-                                icon: Icon(kind == 'purchase'
-                                    ? Icons.inventory_2_outlined
-                                    : Icons.local_shipping_outlined),
-                                label: Text(busyIds.contains(doc.id)
-                                    ? 'Đang ghi…'
-                                    : kind == 'purchase'
-                                        ? 'Xác nhận đã nhập'
-                                        : 'Xác nhận đã xuất'),
-                              ),
-                            ]),
-                      ] else if (rowStatus == 'confirmed')
-                        Align(
-                          alignment: Alignment.centerLeft,
-                          child: Text(
-                              'Đã xác nhận lúc ${DateFormat('dd/MM/yyyy HH:mm').format(_orderTime(row['confirmedAt']) ?? DateTime.now())}'),
-                        )
-                      else
-                        const Align(
-                            alignment: Alignment.centerLeft,
-                            child: Text('Đã hủy phiếu')),
-                    ],
-                  ));
-                });
+            return ListView(
+              padding: const EdgeInsets.all(12),
+              children: [
+                if (showBulk)
+                  Card(
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 12, vertical: 4),
+                      child: Row(children: [
+                        Text('Đã chọn ${selectedIds.length} phiếu'),
+                        const Spacer(),
+                        TextButton(
+                            onPressed: () => setState(selectedIds.clear),
+                            child: const Text('Bỏ chọn')),
+                        FilledButton.icon(
+                            onPressed: busyIds.isNotEmpty
+                                ? null
+                                : () => _confirmSelected(rows),
+                            icon: const Icon(Icons.done_all),
+                            label: const Text('Xác nhận đã nhập/xuất')),
+                      ]),
+                    ),
+                  ),
+                for (final partyOrders in groups.values)
+                  _partyTile(partyOrders),
+              ],
+            );
           },
         )),
       ]),
