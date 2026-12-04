@@ -366,11 +366,35 @@ class _BookkeepingState extends State<BookkeepingScreen> {
         DateTime(date.year, date.month, date.day, time.hour, time.minute));
   }
 
+  int _amountValue(TextEditingController controller) =>
+      int.tryParse(controller.text.replaceAll(RegExp(r'[^0-9]'), '')) ?? 0;
+
+  int _estimatedGross() => lines.fold<int>(0, (total, line) {
+        final quantity =
+            (double.tryParse(line.qty.text.replaceAll(',', '.')) ?? 0) * 1000;
+        final milli = quantity.round();
+        final price = _amountValue(line.price);
+        return total + (price * milli + 500) ~/ 1000;
+      });
+
+  String _formatVnd(int value) =>
+      '${NumberFormat.decimalPattern('vi_VN').format(value)} đ';
+
   @override
   Widget build(BuildContext context) {
     if (!CloudSync.instance.ready || CloudSync.instance.householdId == null) {
       return const CloudAccessRequiredScreen();
     }
+    final goodsTotal = _estimatedGross();
+    final paidAmount = _amountValue(paid);
+    final feeAmount = _amountValue(fee);
+    final discountAmount = _amountValue(discount);
+    final dueBeforePayment = kind == 'purchase'
+        ? goodsTotal + feeAmount
+        : (goodsTotal - discountAmount).clamp(0, goodsTotal);
+    final remaining = dueBeforePayment - paidAmount;
+    final paymentInvalid =
+        remaining < 0 || (kind == 'sale' && discountAmount > goodsTotal);
     return Scaffold(
         appBar: AppBar(title: const Text('Phiếu nhiều mặt hàng')),
         body: ListView(padding: const EdgeInsets.all(16), children: [
@@ -578,6 +602,7 @@ class _BookkeepingState extends State<BookkeepingScreen> {
                                   TextField(
                                       controller: lines[i].qty,
                                       keyboardType: TextInputType.number,
+                                      onChanged: (_) => setState(() {}),
                                       decoration: const InputDecoration(
                                           labelText: 'Số lượng')),
                                   const SizedBox(height: 12),
@@ -591,6 +616,7 @@ class _BookkeepingState extends State<BookkeepingScreen> {
                                   TextField(
                                       controller: lines[i].price,
                                       keyboardType: TextInputType.number,
+                                      onChanged: (_) => setState(() {}),
                                       decoration: InputDecoration(
                                           labelText: kind == 'purchase'
                                               ? 'Giá nhập (VND / đơn vị)'
@@ -633,6 +659,7 @@ class _BookkeepingState extends State<BookkeepingScreen> {
           TextField(
               controller: paid,
               keyboardType: TextInputType.number,
+              onChanged: (_) => setState(() {}),
               decoration: InputDecoration(
                   labelText: kind == 'sale'
                       ? 'Tiền khách đã trả'
@@ -642,6 +669,7 @@ class _BookkeepingState extends State<BookkeepingScreen> {
             TextField(
                 controller: fee,
                 keyboardType: TextInputType.number,
+                onChanged: (_) => setState(() {}),
                 decoration:
                     const InputDecoration(labelText: 'Chi phí thu mua (VND)')),
           ],
@@ -650,9 +678,56 @@ class _BookkeepingState extends State<BookkeepingScreen> {
             TextField(
                 controller: discount,
                 keyboardType: TextInputType.number,
+                onChanged: (_) => setState(() {}),
                 decoration:
                     const InputDecoration(labelText: 'Giảm giá đơn (VND)')),
           ],
+          Card(
+            color: Theme.of(context).colorScheme.secondaryContainer,
+            child: Padding(
+              padding: const EdgeInsets.all(14),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Text(kind == 'sale' ? 'TÓM TẮT ĐƠN BÁN' : 'TÓM TẮT ĐƠN NHẬP',
+                      style: const TextStyle(fontWeight: FontWeight.w800)),
+                  const SizedBox(height: 8),
+                  _estimateRow('Tiền hàng', _formatVnd(goodsTotal)),
+                  if (kind == 'purchase' && feeAmount > 0)
+                    _estimateRow('Chi phí thu mua', _formatVnd(feeAmount)),
+                  if (kind == 'sale' && discountAmount > 0)
+                    _estimateRow('Giảm giá', '- ${_formatVnd(discountAmount)}'),
+                  _estimateRow(
+                      kind == 'sale' ? 'Khách đã trả' : 'Đã trả nhà cung cấp',
+                      _formatVnd(paidAmount)),
+                  const Divider(),
+                  _estimateRow(
+                    remaining >= 0
+                        ? kind == 'sale'
+                            ? 'Khách còn nợ'
+                            : 'Còn phải trả nhà cung cấp'
+                        : 'Tiền trả vượt số phải thanh toán',
+                    _formatVnd(remaining.abs()),
+                    emphasized: true,
+                    color: paymentInvalid
+                        ? Theme.of(context).colorScheme.error
+                        : null,
+                  ),
+                  if (paymentInvalid)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 6),
+                      child: Text(
+                        kind == 'sale' && discountAmount > goodsTotal
+                            ? 'Giảm giá không được lớn hơn tiền hàng.'
+                            : 'Tiền đã trả/thu đang vượt số phải thanh toán.',
+                        style: TextStyle(
+                            color: Theme.of(context).colorScheme.error),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ),
           const SizedBox(height: 20),
           Text('Mã giao dịch: $operationKey',
               style: const TextStyle(fontSize: 12)),
@@ -663,6 +738,24 @@ class _BookkeepingState extends State<BookkeepingScreen> {
               child: Text(busy ? 'Đang lưu...' : 'Tạo phiếu chờ xác nhận')),
         ]));
   }
+
+  Widget _estimateRow(String label, String value,
+          {bool emphasized = false, Color? color}) =>
+      Padding(
+        padding: const EdgeInsets.symmetric(vertical: 3),
+        child: Row(children: [
+          Expanded(
+              child: Text(label,
+                  style: TextStyle(
+                      fontWeight:
+                          emphasized ? FontWeight.w800 : FontWeight.w400,
+                      color: color))),
+          Text(value,
+              style: TextStyle(
+                  fontWeight: emphasized ? FontWeight.w800 : FontWeight.w600,
+                  color: color)),
+        ]),
+      );
 }
 
 class LineDraft {
