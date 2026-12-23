@@ -69,7 +69,7 @@ class Store {
     required Map<String, dynamic> payload,
   }) async {
     final database = await db;
-    await database.transaction((txn) async {
+    await database.transaction<int>((txn) async {
       final prior = await txn.query('pending_operations',
           where: 'id=?', whereArgs: [id], limit: 1);
       if (prior.isNotEmpty) {
@@ -79,7 +79,7 @@ class Store {
             old['op_type'] != type) {
           throw StateError('Mã giao dịch đã thuộc một thao tác khác.');
         }
-        return;
+        return 1;
       }
       await txn.insert('pending_operations', {
         'id': id,
@@ -91,6 +91,7 @@ class Store {
         'attempts': 0,
         'last_error': null,
       });
+      return 1;
     });
     changes.add(null);
   }
@@ -138,7 +139,7 @@ class Store {
   Future<void> replaceCachedMaster(String householdId, String collectionName,
       List<Map<String, dynamic>> docs) async {
     final database = await db;
-    await database.transaction((txn) async {
+    await database.transaction<int>((txn) async {
       await txn.delete('cached_master',
           where: 'household_id=? AND collection_name=?',
           whereArgs: [householdId, collectionName]);
@@ -158,6 +159,7 @@ class Store {
             conflictAlgorithm: ConflictAlgorithm.replace);
       }
       await batch.commit(noResult: true);
+      return 1;
     });
     changes.add(null);
   }
@@ -178,13 +180,14 @@ class Store {
 
   Future<void> put(Entry e, {bool enqueue = true}) async {
     final d = await db;
-    await d.transaction((txn) async {
+    await d.transaction<int>((txn) async {
       await txn.insert('entries', e.toMap(),
           conflictAlgorithm: ConflictAlgorithm.replace);
       if (enqueue)
         await txn.insert('outbox',
             {'id': e.id, 'queued_at': DateTime.now().toUtc().toIso8601String()},
             conflictAlgorithm: ConflictAlgorithm.replace);
+      return 1;
     });
     changes.add(null);
   }

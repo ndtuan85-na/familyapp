@@ -84,6 +84,15 @@ class FamilyApi {
     if (!RegExp(r'^[A-Za-z0-9_-]{8,100}$').hasMatch(id) ||
         !['purchase', 'sale'].contains(kind))
       throw StateError('Mã hoặc loại phiếu không hợp lệ.');
+    // A retry after a committed write must not depend on current master data.
+    final saved = await _doc('orders', id)
+        .get(const GetOptions(source: Source.server));
+    if (saved.exists) {
+      if (saved.data()?['createdBy'] != uid || saved.data()?['kind'] != kind) {
+        throw StateError('Mã phiếu đã được sử dụng.');
+      }
+      return {'id': id, 'status': saved.data()?['status']};
+    }
     final partyKind = kind == 'purchase' ? 'suppliers' : 'customers';
     final newParty = payload['newCounterparty'] is Map
         ? Map<String, dynamic>.from(payload['newCounterparty'] as Map)
@@ -507,7 +516,7 @@ class FamilyApi {
       }
     }
     final ref = _doc(kind, id);
-    await db.runTransaction((tx) async {
+    await db.runTransaction<bool>((tx) async {
       final old = await tx.get(ref);
       if (kind == 'products' &&
           old.exists &&
@@ -516,6 +525,7 @@ class FamilyApi {
             'Không thể đổi đơn vị chuẩn sau khi đã dùng mặt hàng.');
       tx.set(ref, {...body, 'updatedAt': FieldValue.serverTimestamp()},
           SetOptions(merge: true));
+      return true;
     });
   }
 
@@ -680,7 +690,7 @@ class FamilyApi {
       throw StateError('Thao tác không hợp lệ.');
     final ref = _doc('deliverySchedules', id),
         notice = _doc('notifications', '${id}_$action');
-    await db.runTransaction((tx) async {
+    await db.runTransaction<bool>((tx) async {
       final s = await tx.get(ref);
       if (!s.exists || s.data()?['status'] != 'pending')
         throw StateError('Lịch không còn chờ giao.');
@@ -699,6 +709,7 @@ class FamilyApi {
               (s.data()?['customerNames'] as List? ?? []).join(', '),
               status == 'completed' ? 'deliveryCompleted' : 'deliveryCancelled',
               id));
+      return true;
     });
   }
 
@@ -722,13 +733,13 @@ class FamilyApi {
       if (d[mark] == true) continue;
       final nref = _doc('notifications',
           '${snap.id}_${delivery ? 'delivery' : 'order'}_${late ? 'overdue' : 'soon'}');
-      await db.runTransaction((tx) async {
+      await db.runTransaction<bool>((tx) async {
         final latest = await tx.get(snap.reference),
             notice = await tx.get(nref);
         if (!latest.exists ||
             latest.data()?['status'] != 'pending' ||
             latest.data()?[mark] == true ||
-            notice.exists) return;
+            notice.exists) return true;
         tx.set(
             nref,
             _notice(
@@ -745,6 +756,7 @@ class FamilyApi {
                     : (late ? 'orderOverdue' : 'orderDueSoon'),
                 snap.id));
         tx.update(snap.reference, {mark: true});
+        return true;
       });
     }
   }

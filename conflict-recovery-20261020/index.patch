@@ -1,0 +1,31 @@
+* Unmerged path .github/workflows/android-apk.yml
+diff --git a/README.md b/README.md
+index 26dc73d..80b94ca 100644
+--- a/README.md
++++ b/README.md
+@@ -77,3 +77,4 @@ Lưu ý Android cần cấu hình desugaring theo tài liệu `flutter_local_not
+ 6. Chưa có tích hợp khoá bảo mật, export/restore đầy đủ, phân trang Firestore, rà soát bảo mật và chạy test thiết bị thật.
+ 
+ **Thứ tự hoàn thiện đề xuất**: bộ chứng từ nhiều dòng + đơn vị quy đổi → giao dịch server-side atomic chống âm kho/công nợ → sự kiện hoàn/hủy → lịch giao + cảnh báo trên mọi thiết bị → sao lưu/phân quyền → test phát hành Android/iOS.
++
+* Unmerged path android/app/build.gradle.kts
+* Unmerged path android/gradle/wrapper/gradle-wrapper.properties
+* Unmerged path android/settings.gradle.kts
+diff --git a/lib/main.dart b/lib/main.dart
+index 9bb64ba..4926c2c 100644
+--- a/lib/main.dart
++++ b/lib/main.dart
+@@ -30,3 +30,4 @@ class SeafoodApp extends StatelessWidget {
+     home: const HomeScreen(),
+   );
+ }
++
+diff --git a/lib/screens.dart b/lib/screens.dart
+index 7389893..425ea8a 100644
+--- a/lib/screens.dart
++++ b/lib/screens.dart
+@@ -213,3 +213,4 @@ class _EntryEditorState extends State<EntryEditor> {
+     } catch(e) { if(mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text('$e'))); }
+   }
+ }
++

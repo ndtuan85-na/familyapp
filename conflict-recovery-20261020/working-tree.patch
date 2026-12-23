@@ -1,0 +1,262 @@
+diff --cc .github/workflows/android-apk.yml
+index 1bf511c,cd1e8e9..0000000
+--- a/.github/workflows/android-apk.yml
++++ b/.github/workflows/android-apk.yml
+@@@ -1,4 -1,4 +1,4 @@@
+--name: Build Android APK
+++name: Build Android and Web
+  
+  on:
+    push:
+@@@ -9,7 -9,7 +9,8 @@@ permissions
+    contents: read
+  
+  jobs:
+--  build:
+++  build-android:
+++    name: Build Android APK
+      runs-on: ubuntu-latest
+      steps:
+        - name: Check out source
+@@@ -40,3 -40,4 +41,36 @@@
+            path: build/app/outputs/flutter-apk/app-release.apk
+            if-no-files-found: error
+            retention-days: 14
+ -
+++
+++  build-web:
+++    name: Build Web bundle
+++    runs-on: ubuntu-latest
+++    steps:
+++      - name: Check out source
+++        uses: actions/checkout@v4
+++
+++      - name: Set up Flutter
+++        uses: subosito/flutter-action@v2
+++        with:
+++          channel: stable
+++          cache: true
+++
+++      - name: Enable Flutter web platform
+++        run: flutter create --platforms=web .
+++
+++      - name: Install Flutter packages
+++        run: flutter pub get
+++
+++      - name: Prepare SQLite Web assets
+++        run: dart run sqflite_common_ffi_web:setup
+++
+++      - name: Build Web app
+++        run: flutter build web --release
+++
+++      - name: Save Web bundle for download
+++        uses: actions/upload-artifact@v4
+++        with:
+++          name: seafood-family-web
+++          path: build/web/
+++          if-no-files-found: error
+++          retention-days: 14
+diff --cc android/app/build.gradle.kts
+index 8d5aef3,9e93681..0000000
+--- a/android/app/build.gradle.kts
++++ b/android/app/build.gradle.kts
+@@@ -1,49 -1,50 +1,44 @@@
+ -plugins {
+ -    id("com.android.application")
+ -    id("kotlin-android")
+ -    // The Flutter Gradle Plugin must be applied after the Android and Kotlin Gradle plugins.
+ -    id("dev.flutter.flutter-gradle-plugin")
+ -}
+ -
+ -android {
+ -    namespace = "vn.haisanquynhluu.seafood_family_app"
+ -    compileSdk = flutter.compileSdkVersion
+ -    ndkVersion = flutter.ndkVersion
+ -
+ -    compileOptions {
+ -        sourceCompatibility = JavaVersion.VERSION_11
+ -        targetCompatibility = JavaVersion.VERSION_11
+ -        isCoreLibraryDesugaringEnabled = true
+ -    }
+ -
+ -    kotlinOptions {
+ -        jvmTarget = JavaVersion.VERSION_11.toString()
+ -    }
+ -
+ -    defaultConfig {
+ -        // TODO: Specify your own unique Application ID (https://developer.android.com/studio/build/application-id.html).
+ -        applicationId = "vn.haisanquynhluu.seafood_family_app"
+ -        // You can update the following values to match your application needs.
+ -        // For more information, see: https://flutter.dev/to/review-gradle-config.
+ -        minSdk = flutter.minSdkVersion
+ -        targetSdk = flutter.targetSdkVersion
+ -        versionCode = flutter.versionCode
+ -        versionName = flutter.versionName
+ -    }
+ -
+ -    buildTypes {
+ -        release {
+ -            // TODO: Add your own signing config for the release build.
+ -            // Signing with the debug keys for now, so `flutter run --release` works.
+ -            signingConfig = signingConfigs.getByName("debug")
+ -        }
+ -    }
+ -}
+ -
+ -dependencies {
+ -    coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.4")
+ -}
+ -
+ -flutter {
+ -    source = "../.."
+ -}
+ -
+ +plugins {
+ +    id("com.android.application")
+ +    id("kotlin-android")
+ +    // The Flutter Gradle Plugin must be applied after the Android and Kotlin Gradle plugins.
+ +    id("dev.flutter.flutter-gradle-plugin")
+ +}
+ +
+ +android {
+ +    namespace = "vn.haisanquynhluu.seafood_family_app"
+ +    compileSdk = flutter.compileSdkVersion
+ +    ndkVersion = flutter.ndkVersion
+ +
+ +    compileOptions {
+ +        sourceCompatibility = JavaVersion.VERSION_11
+ +        targetCompatibility = JavaVersion.VERSION_11
+ +        isCoreLibraryDesugaringEnabled = true
+ +    }
+ +
+ +    kotlinOptions {
+ +        jvmTarget = JavaVersion.VERSION_11.toString()
+ +    }
+ +
+ +    defaultConfig {
+-         // TODO: Specify your own unique Application ID (https://developer.android.com/studio/build/application-id.html).
+ +        applicationId = "vn.haisanquynhluu.seafood_family_app"
+-         // You can update the following values to match your application needs.
+-         // For more information, see: https://flutter.dev/to/review-gradle-config.
+ +        minSdk = flutter.minSdkVersion
+ +        targetSdk = flutter.targetSdkVersion
+ +        versionCode = flutter.versionCode
+ +        versionName = flutter.versionName
+ +    }
+ +
+ +    buildTypes {
+ +        release {
+-             // TODO: Add your own signing config for the release build.
+-             // Signing with the debug keys for now, so `flutter run --release` works.
+ +            signingConfig = signingConfigs.getByName("debug")
+ +        }
+ +    }
+ +}
+ +
+ +dependencies {
+ +    coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.4")
+ +}
+ +
+ +flutter {
+ +    source = "../.."
+ +}
+diff --cc android/gradle/wrapper/gradle-wrapper.properties
+index 74b269f,240c162..0000000
+--- a/android/gradle/wrapper/gradle-wrapper.properties
++++ b/android/gradle/wrapper/gradle-wrapper.properties
+diff --cc android/settings.gradle.kts
+index da20e6d,c7c5f3e..0000000
+--- a/android/settings.gradle.kts
++++ b/android/settings.gradle.kts
+diff --git a/README.md b/README.md
+index 80b94ca..b0a777a 100644
+--- a/README.md
++++ b/README.md
+@@ -31,6 +31,12 @@ Không cần cài Flutter hoặc Android Studio trên máy cá nhân. Mỗi lầ
+ 
+ Artifact chứa `app-release.apk`, có thể cài trực tiếp trên thiết bị Android để dùng thử. Bản build hiện được ký bằng debug key của Gradle nên phù hợp cài thử; phát hành lên Google Play cần cấu hình khóa ký phát hành riêng.
+ 
++## Tạo bản web bằng GitHub Actions
++
++Workflow cũng tạo bản web tĩnh. Trong tab **Actions**, mở lượt chạy mới nhất có dấu xanh và tải artifact **seafood-family-web**. Giải nén ZIP; thư mục bên trong chứa các file web đã build để đưa lên dịch vụ hosting tĩnh.
++
++Bản web lưu dữ liệu offline trong IndexedDB của trình duyệt bằng adapter SQLite web đang ở trạng thái thử nghiệm. Dữ liệu đó riêng theo trình duyệt và địa chỉ web; đồng bộ giữa thiết bị cần cấu hình Firebase. Trình duyệt không hỗ trợ lịch nhắc cục bộ giống ứng dụng Android.
++
+ Tên package đề xuất: `com.example.seafood_family_app`; cần đổi sang application ID thực tế trước khi phát hành.
+ 
+ ## Kích hoạt Firebase
+diff --git a/lib/main.dart b/lib/main.dart
+index 4926c2c..90deb36 100644
+--- a/lib/main.dart
++++ b/lib/main.dart
+@@ -1,9 +1,11 @@
+ import 'package:flutter/material.dart';
+ import 'cloud_sync.dart';
++import 'database_factory.dart';
+ import 'screens.dart';
+ 
+ Future<void> main() async {
+   WidgetsFlutterBinding.ensureInitialized();
++  initializeDatabaseFactoryForPlatform();
+   await CloudSync.instance.initialize();
+   runApp(const SeafoodApp());
+ }
+diff --git a/lib/store.dart b/lib/store.dart
+index e828a5a..5dfad2b 100644
+--- a/lib/store.dart
++++ b/lib/store.dart
+@@ -1,4 +1,5 @@
+ import 'dart:async';
++import 'package:flutter/foundation.dart' show kIsWeb;
+ import 'package:path/path.dart';
+ import 'package:sqflite/sqflite.dart';
+ import 'models.dart';
+@@ -9,7 +10,7 @@ class Store {
+   Database? _db;
+   Future<Database> get db async {
+     if (_db != null) return _db!;
+-    final p = join(await getDatabasesPath(), 'seafood_family_v1.db');
++    final p = kIsWeb ? 'seafood_family_v1.db' : join(await getDatabasesPath(), 'seafood_family_v1.db');
+     _db = await openDatabase(p, version: 1, onCreate: (db, _) async {
+       await db.execute('CREATE TABLE entries(id TEXT PRIMARY KEY, kind TEXT NOT NULL, created_at TEXT NOT NULL, data TEXT NOT NULL)');
+       await db.execute('CREATE INDEX idx_entries_kind_date ON entries(kind, created_at)');
+diff --git a/lib/v2_screen.dart b/lib/v2_screen.dart
+index 9205bb6..fdd414b 100644
+--- a/lib/v2_screen.dart
++++ b/lib/v2_screen.dart
+@@ -1,13 +1,11 @@
+ import 'ledger_screen.dart';
+ import 'customer_search.dart';
+ import 'price_backup_screen.dart';
+-import 'dart:io';
+ import 'package:flutter/material.dart';
+ import 'package:cloud_firestore/cloud_firestore.dart';
+-import 'package:path_provider/path_provider.dart';
+-import 'package:share_plus/share_plus.dart';
+ import 'package:uuid/uuid.dart';
+ import 'v2_api.dart';
++import 'backup_export.dart';
+ 
+ class BookkeepingScreen extends StatefulWidget {const BookkeepingScreen({super.key});@override State<BookkeepingScreen> createState()=>_BookkeepingState();}
+ class _BookkeepingState extends State<BookkeepingScreen>{
+@@ -72,7 +70,7 @@ class LineDraft {String? product;final unit=TextEditingController(text:'kg'),qty
+ 
+ class CloudDataScreen extends StatelessWidget {const CloudDataScreen({super.key});
+  @override Widget build(BuildContext context)=>Scaffold(appBar:AppBar(title:const Text('Sổ chứng từ và sao lưu')),body:Column(children:[
+-  Padding(padding:const EdgeInsets.all(8),child:Wrap(spacing:8,children:[FilledButton.icon(icon:const Icon(Icons.add),label:const Text('Tạo phiếu nhiều dòng'),onPressed:()=>Navigator.push(context,MaterialPageRoute(builder:(_)=>const BookkeepingScreen()))),OutlinedButton.icon(icon:const Icon(Icons.receipt_long),label:const Text('Thu nợ / hoàn hàng'),onPressed:()=>Navigator.push(context,MaterialPageRoute(builder:(_)=>const LedgerScreen()))),OutlinedButton.icon(icon:const Icon(Icons.price_change_outlined),label:const Text('Bảng giá'),onPressed:()=>Navigator.push(context,MaterialPageRoute(builder:(_)=>const PriceListScreen()))),OutlinedButton.icon(icon:const Icon(Icons.restore_page_outlined),label:const Text('Kiểm tra bản sao lưu'),onPressed:()=>Navigator.push(context,MaterialPageRoute(builder:(_)=>const BackupInspectionScreen()))),OutlinedButton.icon(icon:const Icon(Icons.backup),label:const Text('Xuất sao lưu JSON'),onPressed:() async {try{final json=await FamilyApi.exportJson();final dir=await getTemporaryDirectory();final f=File('${dir.path}/seafood_backup_${DateTime.now().millisecondsSinceEpoch}.json');await f.writeAsString(json);await SharePlus.instance.share(ShareParams(files:[XFile(f.path)],text:'Sao lưu Hải sản gia đình'));}catch(e){if(context.mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text('$e')));}})])),
++  Padding(padding:const EdgeInsets.all(8),child:Wrap(spacing:8,children:[FilledButton.icon(icon:const Icon(Icons.add),label:const Text('Tạo phiếu nhiều dòng'),onPressed:()=>Navigator.push(context,MaterialPageRoute(builder:(_)=>const BookkeepingScreen()))),OutlinedButton.icon(icon:const Icon(Icons.receipt_long),label:const Text('Thu nợ / hoàn hàng'),onPressed:()=>Navigator.push(context,MaterialPageRoute(builder:(_)=>const LedgerScreen()))),OutlinedButton.icon(icon:const Icon(Icons.price_change_outlined),label:const Text('Bảng giá'),onPressed:()=>Navigator.push(context,MaterialPageRoute(builder:(_)=>const PriceListScreen()))),OutlinedButton.icon(icon:const Icon(Icons.restore_page_outlined),label:const Text('Kiểm tra bản sao lưu'),onPressed:()=>Navigator.push(context,MaterialPageRoute(builder:(_)=>const BackupInspectionScreen()))),OutlinedButton.icon(icon:const Icon(Icons.backup),label:const Text('Xuất sao lưu JSON'),onPressed:() async {try{final json=await FamilyApi.exportJson();await exportBackupJson(json);}catch(e){if(context.mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text('$e')));}})])),
+   const Text('Bản sao lưu chỉ để xuất/kiểm tra. Khôi phục cần xác minh để tránh ghi đè dữ liệu chung.'),
+   Expanded(child:StreamBuilder<QuerySnapshot<Map<String,dynamic>>>(stream:FamilyApi.collection('documents').orderBy('createdAt',descending:true).limit(100).snapshots(),builder:(context,s){if(s.hasError)return Text('Lỗi: ${s.error}');if(!s.hasData)return const Center(child:CircularProgressIndicator());return ListView(children:s.data!.docs.map((d){final p=d.data();return ListTile(title:Text('${p['kind']} • ${d.id}'),subtitle:Text('Khách/NCC: ${p['counterpartyId']}'),trailing:Text('${(p['summary'] as Map?)?['grossVnd']??0} đ'));}).toList());}))
+  ]));
+diff --git a/pubspec.yaml b/pubspec.yaml
+index a2f20b6..e061fec 100644
+--- a/pubspec.yaml
++++ b/pubspec.yaml
+@@ -8,6 +8,7 @@ dependencies:
+   flutter:
+     sdk: flutter
+   sqflite: ^2.4.2
++  sqflite_common_ffi_web: 0.4.4
+   path: ^1.9.1
+   cloud_functions: ^5.6.2
+   file_picker: ^10.2.1

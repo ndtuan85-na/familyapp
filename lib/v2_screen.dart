@@ -238,12 +238,24 @@ class _BookkeepingState extends State<BookkeepingScreen> {
         final found = await FamilyApi.collection('orders')
             .doc(operationKey)
             .get(const GetOptions(source: Source.server));
-        if (found.exists) {
+        if (found.exists &&
+            found.data()?['createdBy'] == FamilyApi.uid &&
+            found.data()?['kind'] == kind) {
           message('Máy chủ đã lưu phiếu chờ: $operationKey');
           if (mounted) Navigator.pop(context);
           return;
         }
       } catch (_) {}
+      try {
+        if (await Store.instance.hasPendingOperation(operationKey)) {
+          message('Phiếu đã nằm trong hàng đợi trên thiết bị. '
+              'Kiểm tra Phiếu chờ đồng bộ; không tạo phiếu mới. Mã $operationKey.');
+          if (mounted) Navigator.pop(context);
+          return;
+        }
+      } catch (_) {
+        // Preserve the original error when local storage cannot be read.
+      }
       var detail = '$e';
       if (detail.contains('not-found') || detail.contains('NOT_FOUND')) {
         detail =
