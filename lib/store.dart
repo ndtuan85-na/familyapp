@@ -69,30 +69,25 @@ class Store {
     required Map<String, dynamic> payload,
   }) async {
     final database = await db;
-    await database.transaction<int>((txn) async {
-      final prior = await txn.query('pending_operations',
-          where: 'id=?', whereArgs: [id], limit: 1);
-      if (prior.isNotEmpty) {
-        final old = prior.first;
-        if (old['uid'] != uid ||
-            old['household_id'] != householdId ||
-            old['op_type'] != type) {
-          throw StateError('Mã giao dịch đã thuộc một thao tác khác.');
-        }
-        return 1;
-      }
-      await txn.insert('pending_operations', {
-        'id': id,
-        'uid': uid,
-        'household_id': householdId,
-        'op_type': type,
-        'payload': jsonEncode(payload),
-        'created_at': DateTime.now().toUtc().toIso8601String(),
-        'attempts': 0,
-        'last_error': null,
-      });
-      return 1;
-    });
+    // A single INSERT is atomic and avoids the web worker transaction wrapper.
+    // IGNORE preserves the original payload on retries of the same operation.
+    await database.insert('pending_operations', {
+      'id': id,
+      'uid': uid,
+      'household_id': householdId,
+      'op_type': type,
+      'payload': jsonEncode(payload),
+      'created_at': DateTime.now().toUtc().toIso8601String(),
+      'attempts': 0,
+      'last_error': null,
+    }, conflictAlgorithm: ConflictAlgorithm.ignore);
+    final prior = await database.query('pending_operations',
+        where: 'id=?', whereArgs: [id], limit: 1);
+    if (prior.isEmpty || prior.first['uid'] != uid ||
+        prior.first['household_id'] != householdId ||
+        prior.first['op_type'] != type) {
+      throw StateError('Không xác nhận được quyền sở hữu mã giao dịch.');
+    }
     changes.add(null);
   }
 

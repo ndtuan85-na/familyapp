@@ -175,15 +175,21 @@ class CloudSync {
       throw StateError(
           'Đăng nhập trực tuyến vào hộ gia đình ít nhất một lần trước khi lưu phiếu offline.');
     }
-    await Store.instance.enqueueOperation(
-      id: id,
-      uid: user.uid,
-      householdId: hid,
-      type: type,
-      payload: payload,
-    );
-    await sync();
-    return !await Store.instance.hasPendingOperation(id);
+    try {
+      await Store.instance.enqueueOperation(
+        id: id, uid: user.uid, householdId: hid, type: type, payload: payload,
+      );
+    } catch (error, stack) {
+      print('FamilyApp enqueue [$id]: $error\n$stack');
+      throw StateError('SQLite enqueue: $error');
+    }
+    try {
+      await sync();
+      return !await Store.instance.hasPendingOperation(id);
+    } catch (error, stack) {
+      print('FamilyApp sync [$id]: $error\n$stack');
+      throw StateError('Sync / SQLite verification: $error');
+    }
   }
 
   Future<bool> queueOrderAction(String type, String orderId) async {
