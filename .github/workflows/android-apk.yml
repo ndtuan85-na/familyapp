@@ -11,7 +11,7 @@ permissions:
 jobs:
   test-ledger:
     name: Test bookkeeping logic
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - name: Check out source
         uses: actions/checkout@v5
@@ -30,10 +30,25 @@ jobs:
 
   build-android:
     name: Build Android APK
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - name: Check out source
         uses: actions/checkout@v5
+
+      - name: Verify committed Gradle Wrapper
+        shell: bash
+        run: |
+          set -euo pipefail
+          for file in android/gradlew android/gradlew.bat android/gradle/wrapper/gradle-wrapper.jar android/gradle/wrapper/gradle-wrapper.properties; do
+            if ! git ls-files --error-unmatch "$file" >/dev/null 2>&1 || ! test -s "$file"; then
+              echo "::error file=$file::Gradle Wrapper file missing from commit. Restore it and git add -f $file."
+              exit 1
+            fi
+          done
+          bash -n android/gradlew
+          chmod +x android/gradlew
+          unzip -tq android/gradle/wrapper/gradle-wrapper.jar
+          cat android/gradle/wrapper/gradle-wrapper.properties
 
       - name: Set up Java
         uses: actions/setup-java@v5
@@ -53,7 +68,6 @@ jobs:
 
       - name: Build Android APK
         run: |
-          chmod +x android/gradlew
           flutter --version
           flutter doctor -v
           flutter build apk --release
@@ -68,7 +82,7 @@ jobs:
 
   build-web:
     name: Build Web bundle
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - name: Check out source
         uses: actions/checkout@v5

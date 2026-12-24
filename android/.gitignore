@@ -1,8 +1,6 @@
-gradle-wrapper.jar
+# Gradle Wrapper files must be tracked; required by GitHub Actions.
 /.gradle
 /captures/
-/gradlew
-/gradlew.bat
 /local.properties
 GeneratedPluginRegistrant.java
 .cxx/
