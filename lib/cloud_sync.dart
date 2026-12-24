@@ -1,3 +1,4 @@
+import 'push_bridge.dart';
 import 'dart:async';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
@@ -438,6 +439,7 @@ class CloudSync {
   }
 
   Future<void> logout() async {
+    try { await disableFamilyPush(); } catch (_) {}
     await _subscription?.cancel();
     for (final subscription in _cacheSubscriptions) {
       await subscription.cancel();

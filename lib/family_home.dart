@@ -1,3 +1,4 @@
+import 'activity_badge.dart';
 import 'status_style.dart';
 import 'sales_delivery_screen.dart';
 import 'sales_report.dart';
@@ -106,7 +107,7 @@ class _FamilyHomeScreenState extends State<FamilyHomeScreen> with WidgetsBinding
   Widget _tile(String name, String detail, IconData icon, Widget page, {bool requiresAccount = true}) => Card(
     child: ListTile(
       contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
-      leading: _iconBox(icon),
+      leading: ActivityBadge(section: name == 'Phiếu nhập' ? 'purchase' : name == 'Đơn bán & giao hàng' ? 'sale' : name == 'Chi phí & lợi nhuận' ? 'expense' : '', child: _iconBox(icon)),
       title: Text(name, style: const TextStyle(fontWeight: FontWeight.w700)),
       subtitle: Text(detail),
       trailing: const Icon(Icons.chevron_right, size: 20),
@@ -219,7 +220,7 @@ class _FamilyHomeScreenState extends State<FamilyHomeScreen> with WidgetsBinding
           BrandLogo(size: 40), SizedBox(width: 8),
           Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
             Text('TÂM AN', style: TextStyle(fontSize: 19, letterSpacing: 1, fontWeight: FontWeight.w800)),
-            Text('Hải sản gia đình · v0.1.18', style: TextStyle(fontSize: 11, color: Color(0xff6b817c)), overflow: TextOverflow.ellipsis),
+            Text('Hải sản gia đình · v1.2.2', style: TextStyle(fontSize: 11, color: Color(0xff6b817c)), overflow: TextOverflow.ellipsis),
           ])),
         ]),
         actions: [
@@ -246,7 +247,7 @@ class _FamilyHomeScreenState extends State<FamilyHomeScreen> with WidgetsBinding
         selectedIndex: tab, onDestinationSelected: (value) => setState(() => tab = value),
         destinations: const [
           NavigationDestination(icon: Icon(Icons.dashboard_outlined), selectedIcon: Icon(Icons.dashboard), label: 'Tổng quan'),
-          NavigationDestination(icon: Icon(Icons.receipt_long_outlined), selectedIcon: Icon(Icons.receipt_long), label: 'Phiếu'),
+          NavigationDestination(icon: ActivityBadge(section: 'orders', child: Icon(Icons.receipt_long_outlined)), selectedIcon: ActivityBadge(section: 'orders', child: Icon(Icons.receipt_long)), label: 'Phiếu'),
           NavigationDestination(icon: Icon(Icons.inventory_2_outlined), selectedIcon: Icon(Icons.inventory_2), label: 'Kho'),
           NavigationDestination(icon: Icon(Icons.account_balance_wallet_outlined), selectedIcon: Icon(Icons.account_balance_wallet), label: 'Công nợ'),
           NavigationDestination(icon: Icon(Icons.more_horiz), label: 'Thêm'),
@@ -291,7 +292,7 @@ class _SettingsScreenState extends State<_SettingsScreen>{
         title:const Text('Cài FamilyApp'),content:const Text('Mở FamilyApp trong Safari → Chia sẻ → Thêm vào màn hình chính → Mở dưới dạng ứng dụng web nếu có. Hai người đăng nhập bằng tài khoản riêng, cùng hộ gia đình. Không xóa dữ liệu trang web khi còn giao dịch chờ đồng bộ.'),
         actions:[TextButton(onPressed:()=>Navigator.pop(ctx),child:const Text('Đóng'))],
       ))),
-      const Padding(padding:EdgeInsets.all(12),child:Text('FamilyApp v0.1.18',textAlign:TextAlign.center,style:TextStyle(color:Colors.grey))),
+      const Padding(padding:EdgeInsets.all(12),child:Text('FamilyApp v1.2.2',textAlign:TextAlign.center,style:TextStyle(color:Colors.grey))),
     ]));
 }
 

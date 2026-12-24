@@ -421,6 +421,7 @@ class FamilyApi {
         'grossVnd':gross,'feeVnd':fee,'discountVnd':discount,'paidVnd':paid,'scheduledAt':Timestamp.fromDate(at.toUtc())});
       tx.update(dref,{...meta,'counterpartyId':party,'counterpartyName':name,'lines':newRows,
         'feeVnd':fee,'discountVnd':discount,'paidVnd':paid,'dueVnd':due,'stockVersions':versions,'summary':_purchaseSummary(gross,paid,due)});
+      tx.set(_doc('notifications', audit.id), _notice('Đã sửa phiếu nhập', name, 'purchaseEdited', orderId));
       tx.set(audit,{'kind':'purchaseEditAudit','status':'audit','relatedId':orderId,'originalId':dref.id,
         'beforeOrder':o,'beforeDocument':d,'requestKey':requestKey,'revision':revision,'createdBy':actor,'createdAt':FieldValue.serverTimestamp()});
     });
@@ -550,6 +551,7 @@ class FamilyApi {
         'lines':cooked,'grossVnd':gross,'discountVnd':discount,'paidVnd':paid,'scheduledAt':Timestamp.fromDate(at.toUtc()),
         'deliveryNote':note,'reminderSent':false,'overdueSent':false,'revision':expectedRevision+1,
         'editedBy':actor,'editedAt':FieldValue.serverTimestamp()});
+      tx.set(_doc('notifications', audit.id), _notice('Đã sửa đơn bán', '${party?['name']??newName}', 'saleEdited', orderId));
       tx.set(audit,{'kind':'saleEditAudit','status':'audit','relatedId':orderId,'revision':expectedRevision+1,
         'beforeOrder':order,'requestKey':requestKey,'createdBy':actor,'createdAt':FieldValue.serverTimestamp()});
     });

@@ -1,3 +1,4 @@
+import 'push_bridge.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
@@ -519,6 +520,7 @@ class InboxButton extends StatelessWidget {
                   !((row['readBy'] as List?) ?? const []).contains(uid);
             }).length ??
             0;
+        if (snapshot.hasData) familyPushBadge(count);
         return IconButton(
             tooltip:
                 count == 0 ? 'Thông báo gia đình' : '$count thông báo chưa đọc',
@@ -544,9 +546,9 @@ class NotificationInboxScreen extends StatelessWidget {
       return const Scaffold(
           body: Center(child: Text('Đăng nhập để xem thông báo.')));
     return Scaffold(
-        appBar: AppBar(title: const Text('Tin nhắn gia đình')),
+        appBar: AppBar(title: const Text('Tin nhắn gia đình'), actions: [IconButton(tooltip: 'Bật thông báo điện thoại', icon: const Icon(Icons.notifications_active), onPressed: () async { try { final token = await CloudSync.instance.currentUser!.getIdToken(); final result = await enableFamilyPush(token!); if(context.mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(result))); } catch(e) { if(context.mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$e'))); } })]),
         body: StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
-          stream: FamilyApi.collection('notifications').limit(100).snapshots(),
+          stream: FamilyApi.collection('notifications').orderBy('createdAt', descending: true).limit(100).snapshots(),
           builder: (context, snapshot) {
             if (snapshot.hasError)
               return Center(

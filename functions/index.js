@@ -125,3 +125,5 @@ exports.postDocument=onCall({timeoutSeconds:60},async(request)=>postLedgerDocume
 Object.assign(exports,require('./order_ops').createOrderOperations({db,admin,root,invalid,postLedgerDocument}));
 Object.assign(exports,require('./ledger_ops').createOperations({db,admin,root,invalid}));
 
+
+Object.assign(exports,require('./push').setup({db}));
