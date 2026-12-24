@@ -1,3 +1,7 @@
+import 'status_style.dart';
+import 'sales_delivery_screen.dart';
+import 'sales_report.dart';
+import 'customer_search.dart';
 import 'dart:async';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/material.dart';
@@ -150,7 +154,7 @@ class _FamilyHomeScreenState extends State<FamilyHomeScreen> with WidgetsBinding
         householdId: sync.householdId!, onOpen: () => _open(const PendingSyncScreen()), onRefresh: _refresh, refreshing: refreshing),
       const SizedBox(height: 12),
       _OverviewData(key: ValueKey('overview-${sync.currentUser!.uid}-${sync.householdId}'), householdId: sync.householdId!,
-        onOrders: () => _open(const OrderManagementScreen(initialKind: 'purchase')), onSales: () => _open(const OrderManagementScreen(initialKind: 'sale')), onBalances: () => setState(() => tab = 3), onStock: () => setState(() => tab = 2)),
+        onOrders: () => _open(const OrderManagementScreen(initialKind: 'purchase')), onSales: () => _open(const OrderManagementScreen(initialKind: 'sale')), onOverdue: () => _open(const SalesDeliveryScreen(initialFilter: SaleFilter.overdue)), onBalances: () => setState(() => tab = 3), onStock: () => setState(() => tab = 2)),
     ],
     const SizedBox(height: 18),
     _heading('Quản lý'),
@@ -215,7 +219,7 @@ class _FamilyHomeScreenState extends State<FamilyHomeScreen> with WidgetsBinding
           BrandLogo(size: 40), SizedBox(width: 8),
           Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
             Text('TÂM AN', style: TextStyle(fontSize: 19, letterSpacing: 1, fontWeight: FontWeight.w800)),
-            Text('Hải sản gia đình · v0.1.15', style: TextStyle(fontSize: 11, color: Color(0xff6b817c)), overflow: TextOverflow.ellipsis),
+            Text('Hải sản gia đình · v0.1.16', style: TextStyle(fontSize: 11, color: Color(0xff6b817c)), overflow: TextOverflow.ellipsis),
           ])),
         ]),
         actions: [
@@ -287,7 +291,7 @@ class _SettingsScreenState extends State<_SettingsScreen>{
         title:const Text('Cài FamilyApp'),content:const Text('Mở FamilyApp trong Safari → Chia sẻ → Thêm vào màn hình chính → Mở dưới dạng ứng dụng web nếu có. Hai người đăng nhập bằng tài khoản riêng, cùng hộ gia đình. Không xóa dữ liệu trang web khi còn giao dịch chờ đồng bộ.'),
         actions:[TextButton(onPressed:()=>Navigator.pop(ctx),child:const Text('Đóng'))],
       ))),
-      const Padding(padding:EdgeInsets.all(12),child:Text('FamilyApp v0.1.15',textAlign:TextAlign.center,style:TextStyle(color:Colors.grey))),
+      const Padding(padding:EdgeInsets.all(12),child:Text('FamilyApp v0.1.16',textAlign:TextAlign.center,style:TextStyle(color:Colors.grey))),
     ]));
 }
 
@@ -338,9 +342,9 @@ Widget _cacheNotice(_Snapshot data) => data.metadata.isFromCache || data.metadat
   : const SizedBox.shrink();
 
 class _OverviewData extends StatefulWidget {
-  const _OverviewData({super.key, required this.householdId, required this.onOrders, required this.onSales, required this.onBalances, required this.onStock});
+  const _OverviewData({super.key, required this.householdId, required this.onOrders, required this.onSales, required this.onBalances, required this.onStock, required this.onOverdue});
   final String householdId;
-  final VoidCallback onOrders, onSales, onBalances, onStock;
+  final VoidCallback onOrders, onSales, onBalances, onStock, onOverdue;
   @override
   State<_OverviewData> createState() => _OverviewDataState();
 }
@@ -364,6 +368,53 @@ class _OverviewDataState extends State<_OverviewData> {
 
   @override
   Widget build(BuildContext context) => Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+    StreamBuilder<_Snapshot>(stream: orders, builder: (_, snap) {
+      if (snap.hasError) return _streamError();
+      if (!snap.hasData) return const LinearProgressIndicator();
+      final data = snap.data!;
+      final pending = data.docs.where((d) => d.data()['status'] == 'pending');
+      final purchase = pending.where((d) => d.data()['kind'] == 'purchase').length;
+      final sale = pending.where((d) => d.data()['kind'] == 'sale').length;
+      final now = DateTime.now();
+      final overdue = pending.where((d) {
+        final row = d.data();
+        final time = _date(row['scheduledAt']);
+        return row['kind'] == 'sale' && time != null && time.isBefore(now);
+      }).length;
+      final imported = data.docs.where((d) {
+        final row = d.data();
+        final at = _date(row['confirmedAt']);
+        return row['kind'] == 'purchase' && row['status'] == 'confirmed' && at != null && DateUtils.isSameDay(at,now);
+      }).length;
+      final delivered = data.docs.where((d) {
+        final row = d.data();
+        final at = _date(row['confirmedAt']);
+        return row['kind'] == 'sale' && row['status'] == 'confirmed' && at != null && DateUtils.isSameDay(at,now);
+      }).length;
+      final unknown = data.metadata.isFromCache && data.docs.isEmpty;
+      return Column(children: [
+        if(overdue>0) Card(color:StatusPill.colors(StatusTone.urgent).$1,child:ListTile(
+          leading:Icon(Icons.warning_amber_rounded,color:StatusPill.colors(StatusTone.urgent).$2),
+          title:Text('$overdue đơn quá hẹn',style:TextStyle(fontWeight:FontWeight.w800,color:StatusPill.colors(StatusTone.urgent).$2)),
+          subtitle:Text(data.metadata.isFromCache?'Dữ liệu đệm · xem đơn cần xử lý':'Bấm để xử lý các đơn giao trễ'),
+          trailing:const Icon(Icons.chevron_right),onTap:widget.onOverdue,
+        )),
+
+        Card(child: ListTile(
+          leading: _iconBox(Icons.move_to_inbox_outlined),
+          title: const Text('Phiếu nhập', style: TextStyle(fontWeight: FontWeight.w700)),
+          subtitle: Text(unknown ? 'Chưa có số liệu máy chủ' : '$imported phiếu nhập hôm nay${purchase>0 ? ' · $purchase phiếu cũ chưa ghi' : ''}${data.metadata.isFromCache ? ' · dữ liệu đệm' : ''}'),
+          trailing: const Icon(Icons.chevron_right), onTap: widget.onOrders,
+        )),
+        Card(child: ListTile(
+          leading: _iconBox(Icons.local_shipping_outlined),
+          title: const Text('Đơn bán & giao hàng', style: TextStyle(fontWeight:FontWeight.w800)),
+          subtitle: Text(unknown ? 'Chưa có số liệu máy chủ' : '$sale chưa giao · $overdue quá hẹn · $delivered đã giao hôm nay${data.metadata.isFromCache ? ' · dữ liệu đệm' : ''}'),
+          trailing: const Icon(Icons.chevron_right), onTap: widget.onSales,
+        )),
+      ]);
+    }),
+    const SizedBox(height:8),
     StreamBuilder<_Snapshot>(stream: documents, builder: (_, snap) {
       if (snap.hasError) return _streamError();
       if (!snap.hasData) return const LinearProgressIndicator();
@@ -426,45 +477,7 @@ class _OverviewDataState extends State<_OverviewData> {
         onTap: widget.onStock,
       ));
     }),
-    StreamBuilder<_Snapshot>(stream: orders, builder: (_, snap) {
-      if (snap.hasError) return _streamError();
-      if (!snap.hasData) return const LinearProgressIndicator();
-      final data = snap.data!;
-      final pending = data.docs.where((d) => d.data()['status'] == 'pending');
-      final purchase = pending.where((d) => d.data()['kind'] == 'purchase').length;
-      final sale = pending.where((d) => d.data()['kind'] == 'sale').length;
-      final now = DateTime.now();
-      final overdue = pending.where((d) {
-        final row = d.data();
-        final time = _date(row['scheduledAt']);
-        return row['kind'] == 'sale' && time != null && time.isBefore(now);
-      }).length;
-      final imported = data.docs.where((d) {
-        final row = d.data();
-        final at = _date(row['confirmedAt']);
-        return row['kind'] == 'purchase' && row['status'] == 'confirmed' && at != null && DateUtils.isSameDay(at,now);
-      }).length;
-      final delivered = data.docs.where((d) {
-        final row = d.data();
-        final at = _date(row['confirmedAt']);
-        return row['kind'] == 'sale' && row['status'] == 'confirmed' && at != null && DateUtils.isSameDay(at,now);
-      }).length;
-      final unknown = data.metadata.isFromCache && data.docs.isEmpty;
-      return Column(children: [
-        Card(child: ListTile(
-          leading: _iconBox(Icons.move_to_inbox_outlined),
-          title: const Text('Phiếu nhập', style: TextStyle(fontWeight: FontWeight.w700)),
-          subtitle: Text(unknown ? 'Chưa có số liệu máy chủ' : '$imported phiếu nhập hôm nay${purchase>0 ? ' · $purchase phiếu cũ chưa ghi' : ''}${data.metadata.isFromCache ? ' · dữ liệu đệm' : ''}'),
-          trailing: const Icon(Icons.chevron_right), onTap: widget.onOrders,
-        )),
-        Card(child: ListTile(
-          leading: _iconBox(Icons.local_shipping_outlined),
-          title: const Text('Đơn bán & giao hàng', style: TextStyle(fontWeight:FontWeight.w800)),
-          subtitle: Text(unknown ? 'Chưa có số liệu máy chủ' : '$sale chưa giao · $overdue quá hẹn · $delivered đã giao hôm nay${data.metadata.isFromCache ? ' · dữ liệu đệm' : ''}'),
-          trailing: const Icon(Icons.chevron_right), onTap: widget.onSales,
-        )),
-      ]);
-    }),
+
   ]);
   Widget _heroMetric(String name, String value) => Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
     Text(name, style: const TextStyle(color: Color(0xffd4eee6), fontSize: 12)),
@@ -489,6 +502,7 @@ class _InventoryDataState extends State<_InventoryData> {
   late final stock = _stream(widget.householdId, 'stock');
   String query = '';
   bool onlyAvailable = true;
+  bool highValue=false;
   @override
   Widget build(BuildContext context) => StreamBuilder<_Snapshot>(stream: products, builder: (_, ps) {
     if (ps.hasError) return _streamError();
@@ -503,22 +517,23 @@ class _InventoryDataState extends State<_InventoryData> {
       final rows = catalog.docs.where((d) {
         final count = amount(byId[d.id]?['qtyMilli']);
         return (!onlyAvailable || count > 0) &&
-          '${d.data()['name'] ?? ''}'.toLowerCase().contains(query.toLowerCase().trim());
-      }).toList()..sort((a,b) => '${a.data()['name']}'.compareTo('${b.data()['name']}'));
+          CustomerSearch.fold('${d.data()['name'] ?? ''}').contains(CustomerSearch.fold(query));
+      }).toList()..sort((a,b) {if(highValue){final c=amount(byId[b.id]?['valueVnd']).compareTo(amount(byId[a.id]?['valueVnd']));if(c!=0)return c;}return CustomerSearch.fold('${a.data()['name']}').compareTo(CustomerSearch.fold('${b.data()['name']}'));});
       return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         Card(child: Padding(padding: const EdgeInsets.all(14), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           const Text('Tồn kho chung', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800)),
           const SizedBox(height: 10),
           TextField(onChanged: (value) => setState(() => query = value), decoration: const InputDecoration(prefixIcon: Icon(Icons.search), hintText: 'Tìm hải sản')),
           SwitchListTile(contentPadding: EdgeInsets.zero, value: onlyAvailable, title: const Text('Chỉ hiện hàng còn tồn'), onChanged: (value) => setState(() => onlyAvailable = value)),
+          Wrap(spacing:8,children:[ChoiceChip(label:const Text('Tên A–Z'),selected:!highValue,onSelected:(_)=>setState(()=>highValue=false)),ChoiceChip(label:const Text('Giá trị tồn cao'),selected:highValue,onSelected:(_)=>setState(()=>highValue=true))]),
           _cacheNotice(inv), _cacheNotice(catalog),
         ]))),
         if (rows.isEmpty) const Card(child: ListTile(title: Text('Không có hàng phù hợp'))),
         for (final doc in rows) Card(child: ListTile(
           leading: _iconBox(Icons.set_meal_outlined),
           title: Text('${doc.data()['name'] ?? doc.id}', style: const TextStyle(fontWeight: FontWeight.w700)),
-          subtitle: Text('Giá bán: ${_vnd(amount(doc.data()['retailVnd']))} / ${doc.data()['baseUnit'] ?? 'đv'}'),
-          trailing: Text('${_quantity(amount(byId[doc.id]?['qtyMilli']))} ${doc.data()['baseUnit'] ?? 'đv'}', style: const TextStyle(fontWeight: FontWeight.w800, color: _green)),
+          subtitle: Column(crossAxisAlignment:CrossAxisAlignment.start,children:[Text('Giá bán: ${_vnd(amount(doc.data()['retailVnd']))} / ${doc.data()['baseUnit'] ?? 'đv'}'), if(inv.metadata.isFromCache&&!byId.containsKey(doc.id))const StatusPill('Chưa xác minh tồn',StatusTone.neutral,Icons.cloud_off) else StatusPill('${_quantity(amount(byId[doc.id]?['qtyMilli']))} ${doc.data()['baseUnit']??'đv'}',amount(byId[doc.id]?['qtyMilli'])>0?StatusTone.success:StatusTone.attention,Icons.inventory_2_outlined)]),
+          trailing: Icon(amount(byId[doc.id]?['qtyMilli'])>0?Icons.check_circle_outline:Icons.info_outline,color:_green),
         )),
       ]);
     });

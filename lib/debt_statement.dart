@@ -22,7 +22,7 @@ class DebtEvent {
     if(kind==invoice){
       final summary=row['summary'], lines=(row['lines'] as List? ?? const []).whereType<Map>();
       final gross=summary is Map&&summary['grossVnd'] is num?debtAmount(summary['grossVnd']):lines.fold<int>(0,(a,l)=>a+debtAmount(l['total']));
-      final total=customer?gross-debtAmount(row['discountVnd']):gross+debtAmount(row['feeVnd']);
+      final total=customer?gross-debtAmount(row['discountVnd']):gross+debtAmount(row['feeVnd'])-debtAmount(row['discountVnd']);
       // The original paid amount is immutable after later settlements.
       return DebtEvent(id,row,date,total,paid,paid);
     }

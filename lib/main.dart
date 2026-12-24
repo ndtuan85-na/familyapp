@@ -87,8 +87,14 @@ class SeafoodApp extends StatelessWidget {
               backgroundColor: Color(0xff087f72),
               foregroundColor: Colors.white,
               elevation: 3),
+          outlinedButtonTheme: OutlinedButtonThemeData(style:OutlinedButton.styleFrom(
+            minimumSize:const Size(48,48), foregroundColor:const Color(0xff076f62),
+            side:const BorderSide(color:Color(0xff82b5a8)),shape:RoundedRectangleBorder(borderRadius:BorderRadius.circular(14)),
+            padding:const EdgeInsets.symmetric(horizontal:12,vertical:12))),
+          textButtonTheme:TextButtonThemeData(style:TextButton.styleFrom(minimumSize:const Size(44,44))),
           filledButtonTheme: FilledButtonThemeData(
               style: FilledButton.styleFrom(
+                  minimumSize:const Size(48,48),
                   shape: RoundedRectangleBorder(
                       borderRadius: BorderRadius.circular(14)),
                   padding: const EdgeInsets.symmetric(

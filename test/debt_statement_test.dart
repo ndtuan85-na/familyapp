@@ -15,6 +15,10 @@ void main(){
   final s=DebtStatement([e('purchase','purchase',1,gross:900000,fee:100000,paid:100000)!,e('payment','paySupplier',8,paid:400000)!,e('return','purchaseReturn',9,refund:150000,cash:50000,reduction:100000)!]);
   expect(s.closing,400000);expect(s.cash,450000);
  });
+ test('supplier statement subtracts purchase discount',(){
+  final s=DebtStatement([e('purchase','purchase',1,gross:900000,fee:100000,discount:100000,paid:100000)!]);
+  expect(s.closing,800000);
+ });
  test('CSV escapes text and reports discrepancy',(){
   final s=DebtStatement([e('sale','sale',1,gross:100000)!]);
   final csv=debtStatementCsv('=1+1','09123456',s,90000,'Tất cả',false,(d)=>'$d');

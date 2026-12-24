@@ -440,6 +440,8 @@ class _OrderManagementScreenState extends State<OrderManagementScreen> {
               final bTime = _orderTime(b.data()['createdAt']) ??
                   _orderTime(b.data()['scheduledAt']) ??
                   DateTime(0);
+              final priority=(a.data()['status']=='pending'?0:1).compareTo(b.data()['status']=='pending'?0:1);
+              if(priority!=0)return priority;
               return kind == 'sale'
                   ? (_orderTime(a.data()['scheduledAt']) ?? DateTime(0))
                       .compareTo(

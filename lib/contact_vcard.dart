@@ -1,3 +1,13 @@
+/// Keep legacy string storage compatible with exports, order snapshots and SQLite.
+List<String> contactPhones(String value) {
+  final seen=<String>{};
+  return value.split(RegExp(r'[/;\n,]+')).map((v)=>v.trim())
+    .where((v)=>v.isNotEmpty&&seen.add(contactPhoneKey(v).isEmpty?v:contactPhoneKey(v))).toList();
+}
+bool contactsSharePhone(String a,String b) {
+  final keys=contactPhones(a).map(contactPhoneKey).where((k)=>k.isNotEmpty).toSet();
+  return contactPhones(b).map(contactPhoneKey).any(keys.contains);
+}
 /// Match Vietnamese local/international numbers without changing displayed data.
 String contactPhoneKey(String value) {
   var s=value.replaceAll(RegExp(r'[^0-9]'),'');
@@ -19,10 +29,9 @@ List<Map<String,String>> parseContactVcards(String source) {
     if(!active)continue;
     if(line.trim().toUpperCase()=='END:VCARD'){
       final label=name.isEmpty?fallback:name;
-      for(final p in phones.isEmpty?<String>['']:phones){
-        if(label.isNotEmpty||p.isNotEmpty) rows.add({'name':label.isEmpty?p:label,'phone':p});
-        if(rows.length>=5000)return rows;
-      }
+      final numbers=contactPhones(phones.join(' / ')).join(' / ');
+      if(label.isNotEmpty||numbers.isNotEmpty) rows.add({'name':label.isEmpty?numbers:label,'phone':numbers});
+      if(rows.length>=5000)return rows;
       active=false;continue;
     }
     final colon=line.indexOf(':');

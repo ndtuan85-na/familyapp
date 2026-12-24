@@ -5,8 +5,7 @@ window.familyappPickContacts = async () => {
   if (!window.familyappContactsAvailable()) return '[]';
   try {
     const contacts = await navigator.contacts.select(['name','tel'], {multiple:false});
-    return JSON.stringify(contacts.flatMap(c => (c.tel?.length ? c.tel : ['']).map(phone =>
-      ({name: c.name?.[0] || '', phone: String(phone || '')}))));
+    return JSON.stringify(contacts.map(c => ({name: c.name?.[0] || '', phone: (c.tel || []).map(String).join(' / ')})));
   } catch (e) {
     if (e.name === 'AbortError') return '[]';
     throw e;

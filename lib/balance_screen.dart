@@ -9,6 +9,8 @@ import 'order_amount.dart';
 import 'sales_export.dart';
 import 'store.dart';
 import 'v2_api.dart';
+import 'status_style.dart';
+import 'work_priority.dart';
 
 typedef _Snapshot=QuerySnapshot<Map<String,dynamic>>;
 String _money(dynamic value)=>'${NumberFormat.decimalPattern('vi_VN').format(debtAmount(value))} đ';
@@ -27,11 +29,14 @@ class BalanceScreen extends StatefulWidget {
 }
 class _BalanceScreenState extends State<BalanceScreen>{
   int tab=0; bool onlyDue=true; String query='';
-  Stream<_Snapshot>? customers,suppliers,balances;
+  int minAge=0; DebtSort sort=DebtSort.amount;
+  Stream<_Snapshot>? customers,suppliers,balances,saleDocs,purchaseDocs;
   @override void initState(){super.initState();if(CloudSync.instance.householdId!=null){
     customers=FamilyApi.collection('customers').snapshots(includeMetadataChanges:true);
     suppliers=FamilyApi.collection('suppliers').snapshots(includeMetadataChanges:true);
     balances=FamilyApi.collection('balances').snapshots(includeMetadataChanges:true);
+    saleDocs=FamilyApi.collection('documents').where('kind',isEqualTo:'sale').snapshots(includeMetadataChanges:true);
+    purchaseDocs=FamilyApi.collection('documents').where('kind',isEqualTo:'purchase').snapshots(includeMetadataChanges:true);
   }}
   @override Widget build(BuildContext context){
     if(balances==null){
@@ -46,13 +51,20 @@ class _BalanceScreenState extends State<BalanceScreen>{
         IconButton(tooltip:'Lịch sử thu/trả',icon:const Icon(Icons.receipt_long_outlined),onPressed:history),
       ])),
       Padding(padding:const EdgeInsets.all(12),child:SegmentedButton<int>(segments:const [
-        ButtonSegment(value:0,label:Text('Phải thu khách')),ButtonSegment(value:1,label:Text('Phải trả NCC'))
-      ],selected:{tab},onSelectionChanged:(s)=>setState(()=>tab=s.first))),
+        ButtonSegment(value:0,icon:Icon(Icons.call_received,size:18),label:Text('Phải thu khách')),ButtonSegment(value:1,icon:Icon(Icons.call_made,size:18),label:Text('Phải trả NCC'))
+      ],selected:{tab},onSelectionChanged:(s)=>setState((){tab=s.first;minAge=0;}))),
       Padding(padding:const EdgeInsets.symmetric(horizontal:12),child:TextField(decoration:const InputDecoration(prefixIcon:Icon(Icons.search),hintText:'Tìm tên hoặc số điện thoại'),onChanged:(v)=>setState(()=>query=v))),
-      Padding(padding:const EdgeInsets.symmetric(horizontal:12),child:Row(children:[
-        FilterChip(label:const Text('Còn nợ'),selected:onlyDue,onSelected:(_)=>setState(()=>onlyDue=true)),
-        const SizedBox(width:8),FilterChip(label:const Text('Tất cả'),selected:!onlyDue,onSelected:(_)=>setState(()=>onlyDue=false)),
+      if(MediaQuery.viewInsetsOf(context).bottom==0) Padding(padding:const EdgeInsets.symmetric(horizontal:12),child:Wrap(spacing:6,runSpacing:2,children:[
+        ChoiceChip(label:const Text('Còn nợ'),selected:onlyDue&&minAge==0,onSelected:(_)=>setState((){onlyDue=true;minAge=0;})),
+        ChoiceChip(label:const Text('Tất cả'),selected:!onlyDue&&minAge==0,onSelected:(_)=>setState((){onlyDue=false;minAge=0;})),
+        ChoiceChip(avatar:const Icon(Icons.history,size:16),label:const Text('Từ 7 ngày'),selected:minAge==7,onSelected:(_)=>setState((){onlyDue=true;minAge=7;sort=DebtSort.oldest;})),
+        ChoiceChip(label:const Text('Từ 30 ngày'),selected:minAge==30,onSelected:(_)=>setState((){onlyDue=true;minAge=30;sort=DebtSort.oldest;})),
       ])),
+      if(MediaQuery.viewInsetsOf(context).bottom==0) Padding(padding:const EdgeInsets.fromLTRB(12,4,12,8),child:DropdownButtonFormField<DebtSort>(
+        value:sort,isExpanded:true,decoration:const InputDecoration(labelText:'Sắp xếp',prefixIcon:Icon(Icons.sort)),
+        items:const [DropdownMenuItem(value:DebtSort.amount,child:Text('Số nợ cao nhất')),DropdownMenuItem(value:DebtSort.oldest,child:Text('Nợ lâu nhất')),DropdownMenuItem(value:DebtSort.name,child:Text('Tên A–Z'))],
+        onChanged:(v){if(v!=null)setState(()=>sort=v);},
+      )),
       Expanded(child:StreamBuilder<_Snapshot>(key:ValueKey(tab),stream:customer?customers:suppliers,builder:(context,p){
         if(p.hasError)return Center(child:Text('Không tải được đối tác: ${p.error}'));
         if(!p.hasData)return const Center(child:CircularProgressIndicator());
@@ -62,26 +74,51 @@ class _BalanceScreenState extends State<BalanceScreen>{
           final amounts=<String,int>{for(final d in b.data!.docs)if(d.id.startsWith(prefix))d.id.substring(prefix.length):debtAmount(d.data()['balanceVnd'])};
           final parties=<String,Map<String,dynamic>>{for(final d in p.data!.docs)d.id:d.data()};
           for(final id in amounts.keys){parties.putIfAbsent(id,()=>{'name':'Đối tác $id'});}
-          final rows=parties.entries.where((e)=>(!onlyDue||(amounts[e.key]??0)>0)&&CustomerSearch.matches('${e.value['name']??''}','${e.value['phone']??''}',query)).toList()
-            ..sort((a,b){final cmp=(amounts[b.key]??0).compareTo(amounts[a.key]??0);return cmp!=0?cmp:'${a.value['name']}'.compareTo('${b.value['name']}');});
-          final cached=_cached(p.data!.metadata)||_cached(b.data!.metadata);
-          return ListView(padding:const EdgeInsets.fromLTRB(12,4,12,24),children:[
-            Card(color:Theme.of(context).colorScheme.primaryContainer,child:Padding(padding:const EdgeInsets.all(16),child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
-              Text(customer?'Tổng phải thu khách hàng':'Tổng phải trả nhà cung cấp'),
-              Text(cached&&b.data!.docs.isEmpty?'Chưa xác minh':_money(amounts.values.fold<int>(0,(a,v)=>a+v)),style:Theme.of(context).textTheme.headlineSmall),
-              Text('${amounts.values.where((v)=>v>0).length} đối tác còn nợ'),
-              if(cached)_warning('Số liệu lưu trên thiết bị, chưa xác minh số mới nhất.'),
-            ]))),
-            const SizedBox(height:8),
-            if(rows.isEmpty)const Padding(padding:EdgeInsets.all(20),child:Center(child:Text('Không có đối tác phù hợp.'))),
-            for(final e in rows)Card(child:ListTile(
-              leading:CircleAvatar(child:Icon(customer?Icons.person_outline:Icons.storefront_outlined)),
-              title:Text('${e.value['name']??e.key}'),
-              subtitle:Text('${e.value['phone']??''}'.trim().isEmpty?'Xem sổ công nợ':'${e.value['phone']}'),
-              trailing:Row(mainAxisSize:MainAxisSize.min,children:[Text(_money(amounts[e.key]??0),style:const TextStyle(fontWeight:FontWeight.w700)),const Icon(Icons.chevron_right)]),
-              onTap:()=>Navigator.push(context,MaterialPageRoute(builder:(_)=>PartyDebtScreen(partyId:e.key,partyName:'${e.value['name']??e.key}',phone:'${e.value['phone']??''}',customer:customer))),
-            ))
-          ]);
+          return StreamBuilder<_Snapshot>(key:ValueKey(customer),stream:customer?saleDocs:purchaseDocs,builder:(context,d){
+            final source=d.data;
+            final ages=source==null||d.hasError?<String,DebtAge>{}:debtAges(source.docs.map((doc)=>doc.data()),customer,_date);
+            final dateCache=source==null||d.hasError||_cached(source.metadata);
+            final now=DateTime.now();
+            final rows=parties.entries.where((e){
+              final n=amounts[e.key]??0;
+              final age=ages[e.key]?.days(now);
+              return (!onlyDue||n>0)&&(minAge==0||(age!=null&&age>=minAge))&&CustomerSearch.matches('${e.value['name']??''}','${e.value['phone']??''}',query);
+            }).toList()..sort((a,b){
+              final na=CustomerSearch.fold('${a.value['name']??a.key}'), nb=CustomerSearch.fold('${b.value['name']??b.key}');
+              final cmp=compareDebts(na,nb,amounts[a.key]??0,amounts[b.key]??0,ages[a.key],ages[b.key],sort);
+              return cmp==0?a.key.compareTo(b.key):cmp;
+            });
+            final cached=_cached(p.data!.metadata)||_cached(b.data!.metadata);
+            final known=!b.data!.metadata.isFromCache||b.data!.docs.isNotEmpty;
+            return ListView(padding:const EdgeInsets.fromLTRB(12,4,12,24),children:[
+              Card(color:customer?const Color(0xffe2f3ea):const Color(0xffffefd4),child:Padding(padding:const EdgeInsets.all(16),child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
+                Text(customer?'Tổng phải thu khách hàng':'Tổng phải trả nhà cung cấp'),
+                Text(known?_money(amounts.values.fold<int>(0,(a,v)=>a+v)):'Chưa xác minh',style:Theme.of(context).textTheme.headlineSmall?.copyWith(fontWeight:FontWeight.w800)),
+                Text(known?'${amounts.values.where((v)=>v>0).length} đối tác còn nợ':'Chưa có số liệu máy chủ'),
+                if(cached)_warning('Số liệu lưu trên thiết bị, chưa xác minh số mới nhất.'),
+                if(dateCache)_warning('Tuổi nợ có thể chưa đầy đủ; đang tải hoặc dùng dữ liệu đệm.'),
+                const Text('Tuổi nợ tính từ phiếu còn nợ cũ nhất, không phải hạn thanh toán.',style:TextStyle(fontSize:12)),
+              ]))),
+              if(rows.isEmpty)Padding(padding:const EdgeInsets.all(20),child:Center(child:Text(minAge>0&&dateCache?'Chưa đủ dữ liệu để xác định tuổi nợ.':'Không có đối tác phù hợp.'))),
+              for(final e in rows) Builder(builder:(context){
+                final age=ages[e.key], days=age?.days(now), value=amounts[e.key];
+                final unknown=value==null&&cached;
+                final n=value??0;
+                return Card(child:ListTile(
+                  leading:CircleAvatar(backgroundColor:StatusPill.colors(unknown?StatusTone.neutral:n>0?StatusTone.attention:StatusTone.success).$1,child:Icon(customer?Icons.person_outline:Icons.storefront_outlined)),
+                  title:Text('${e.value['name']??e.key}',style:const TextStyle(fontWeight:FontWeight.w700)),
+                  subtitle:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
+                    if('${e.value['phone']??''}'.trim().isNotEmpty)Text('${e.value['phone']}'),
+                    Text(unknown?'Chưa xác minh':_money(n),style:TextStyle(fontSize:17,fontWeight:FontWeight.w800,color:StatusPill.colors(unknown?StatusTone.neutral:n>0?StatusTone.attention:StatusTone.success).$2)),
+                    if(n>0)Padding(padding:const EdgeInsets.only(top:5),child:StatusPill(days==null?'Chưa rõ tuổi nợ':'${age!.openCount} phiếu · từ $days ngày${dateCache||(age?.undated??0)>0?' • chưa đủ dữ liệu':''}',days!=null&&days>=30?StatusTone.attention:StatusTone.info,Icons.history)),
+                    if(!unknown&&n==0)const StatusPill('Đã cân',StatusTone.success,Icons.check_circle_outline),
+                  ]),
+                  trailing:const Icon(Icons.chevron_right),
+                  onTap:()=>Navigator.push(context,MaterialPageRoute(builder:(_)=>PartyDebtScreen(partyId:e.key,partyName:'${e.value['name']??e.key}',phone:'${e.value['phone']??''}',customer:customer))),
+                ));
+              }),
+            ]);
+          });
         });
       })),
     ]);
@@ -124,7 +161,7 @@ class _PartyDebtScreenState extends State<PartyDebtScreen>{
         final events=d.data!.docs.map((x)=>DebtEvent.from(x.id,x.data(),widget.customer,_date(x.data()['createdAt']))).whereType<DebtEvent>().toList();
         final statement=DebtStatement(events,from:period?.start,through:period?.end);
         final cached=_cached(b.data!.metadata)||_cached(d.data!.metadata);
-        final invoices=events.where((e)=>['sale','purchase'].contains(e.kind)&&debtAmount(e.data['dueVnd'])>0).toList();
+        final invoices=events.where((e)=>['sale','purchase'].contains(e.kind)&&debtAmount(e.data['dueVnd'])>0).toList()..sort((a,b)=>(a.date??DateTime(9999)).compareTo(b.date??DateTime(9999)));
         final mismatch=statement.ledgerTotal!=current||invoices.fold<int>(0,(a,e)=>a+debtAmount(e.data['dueVnd']))!=current;
         return ListView(padding:const EdgeInsets.all(12),children:[
           Card(color:Theme.of(context).colorScheme.primaryContainer,child:Padding(padding:const EdgeInsets.all(16),child:Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[

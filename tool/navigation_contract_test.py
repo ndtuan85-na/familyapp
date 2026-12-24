@@ -26,7 +26,7 @@ class NavigationContract(unittest.TestCase):
             self.assertIn(token,settings)
     def test_partner_edit_search_contact_and_debt(self):
         master=read('lib/master_data_screen.dart')
-        for token in ('CustomerSearch.matches','PhoneContactsScreen()','contactPhoneKey','_partyForm(id:doc.id,existing:row)','PartyDebtScreen(','_stream(\'balances\')','FamilyApi.deleteMasterItem(kind, id)','requireExisting:id!=null'):
+        for token in ('CustomerSearch.matches','PhoneContactsScreen()','contactsSharePhone','_partyForm(id:doc.id,existing:row)','PartyDebtScreen(','_stream(\'balances\')','FamilyApi.deleteMasterItem(kind, id)','requireExisting:id!=null'):
             self.assertIn(token,master)
         self.assertIn('if(requireExisting&&!old.exists)',read('lib/v2_api.dart'))
 if __name__=='__main__':unittest.main(verbosity=2)

@@ -148,6 +148,19 @@ Future<void> main() async {
     var missingEditDenied=false;
     try{await FamilyApi.master('customers','missing_test_contact',{'name':'Missing'},requireExisting:true);}catch(_){missingEditDenied=true;}
     check(missingEditDenied,'Edit cannot recreate missing customer');
+    final discountStockBefore=(await stock.get()).data()!['valueVnd'] as int;
+    final discountDebtBefore=(await balance.doc('supplier_s1').get()).data()!['balanceVnd'] as int;
+    final discounted={...purchase,'idempotencyKey':'discount_purchase_test','paidVnd':0,'feeVnd':5000,'discountVnd':10000,'lines':[
+      {'productId':'p1','unit':'kg','quantityMilli':1000,'factorMilli':1000,'unitPrice':80000}
+    ]};
+    await FamilyApi.createOrder(discounted);
+    check((await stock.get()).data()?['valueVnd']==discountStockBefore+75000,'Purchase discount subtracts from inventory cost');
+    check((await balance.doc('supplier_s1').get()).data()?['balanceVnd']==discountDebtBefore+75000,'Purchase discount subtracts from supplier debt');
+    await FamilyApi.editPurchase('discount_purchase_test',{...discounted,'editId':'discount_edit','revision':0,'discountVnd':20000});
+    check((await stock.get()).data()?['valueVnd']==discountStockBefore+65000,'Edited purchase discount adjusts value');
+    check((await balance.doc('supplier_s1').get()).data()?['balanceVnd']==discountDebtBefore+65000,'Edited purchase discount adjusts debt');
+    await FamilyApi.returnPurchase({'idempotencyKey':'discount_return_test','originalId':'discount_purchase_test_posted','lines':[{'index':0,'quantityMilli':1000}]});
+    check((await balance.doc('supplier_s1').get()).data()?['balanceVnd']==discountDebtBefore,'Return uses discounted original cost');
     var denied = false;
     try {
       await FirebaseFirestore.instance.collection('households').doc('other_household').collection('stock').doc('p1').get(const GetOptions(source: Source.server));

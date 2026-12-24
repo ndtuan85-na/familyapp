@@ -117,7 +117,7 @@ class SaleWorkflowContract(unittest.TestCase):
         html=(ROOT/"web/index.html").read_text()
         self.assertIn("familyapp-contacts.js",html)
         self.assertIn("parseContactVcards", contact)
-        self.assertIn("contactPhoneKey",CREATE)
+        self.assertIn("contactsSharePhone",CREATE)
         self.assertIn("discardStockRejectedOperation",cloud)
         recovery=cloud.split("Future<void> discardStockRejectedOperation",1)[1].split("Future<void> discardSettlementRejectedOperation",1)[0]
         self.assertIn("SALE_STOCK_LIMIT:", recovery)

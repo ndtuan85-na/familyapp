@@ -17,7 +17,7 @@ class _PurchaseEditScreenState extends State<PurchaseEditScreen> {
   final owner = CloudSync.instance.currentUser?.uid;
   final household = CloudSync.instance.householdId;
   final editId = const Uuid().v4();
-  final paid = TextEditingController(), fee = TextEditingController();
+  final paid = TextEditingController(), fee = TextEditingController(), discount=TextEditingController();
   final quantities = <TextEditingController>[], prices = <TextEditingController>[];
   List<Map<String,dynamic>> lines = [], suppliers = [];
   Map<String,dynamic>? order;
@@ -30,7 +30,7 @@ class _PurchaseEditScreenState extends State<PurchaseEditScreen> {
   void initState() { super.initState(); _load(); }
   @override
   void dispose() {
-    paid.dispose(); fee.dispose();
+    paid.dispose(); fee.dispose(); discount.dispose();
     for(final c in [...quantities,...prices]) { c.dispose(); }
     super.dispose();
   }
@@ -47,7 +47,7 @@ class _PurchaseEditScreenState extends State<PurchaseEditScreen> {
       party=row['counterpartyId'] as String;
       if(!suppliers.any((s)=>s['id']==party)) throw StateError('Nhà cung cấp không còn tồn tại.');
       date=(row['scheduledAt'] as Timestamp?)?.toDate().toLocal()??DateTime.now();
-      paid.text='${row['paidVnd']??0}'; fee.text='${row['feeVnd']??0}';
+      paid.text='${row['paidVnd']??0}'; fee.text='${row['feeVnd']??0}'; discount.text='${row['discountVnd']??0}';
       for(final l in lines) {
         quantities.add(TextEditingController(text:((l['quantityMilli'] as num)/1000).toStringAsFixed(3)));
         prices.add(TextEditingController(text:'${l['unitPrice']}'));
@@ -57,7 +57,9 @@ class _PurchaseEditScreenState extends State<PurchaseEditScreen> {
   }
   int? _total() {
     try {
-      return orderGross([for(var i=0;i<lines.length;i++)orderLineTotal(parseOrderQuantity(quantities[i].text,'Số lượng'),parseOrderAmount(prices[i].text,'Đơn giá')),parseOrderAmount(fee.text,'Chi phí')]);
+      final gross=orderGross([for(var i=0;i<lines.length;i++)orderLineTotal(parseOrderQuantity(quantities[i].text,'Số lượng'),parseOrderAmount(prices[i].text,'Đơn giá'))]);
+      final d=parseOrderAmount(discount.text,'Giảm giá');if(d>gross)return null;
+      return orderGross([gross-d,parseOrderAmount(fee.text,'Chi phí')]);
     } catch(_) {return null;}
   }
   Future<void> _pickDate() async {
@@ -78,7 +80,7 @@ class _PurchaseEditScreenState extends State<PurchaseEditScreen> {
       }
       await FamilyApi.editPurchase(widget.orderId,{'editId':editId,'revision':order!['revision']??0,
         'counterpartyId':party,'scheduledAt':date.toIso8601String(),'lines':edited,
-        'paidVnd':parseOrderAmount(paid.text,'Đã trả'),'feeVnd':parseOrderAmount(fee.text,'Chi phí')});
+        'paidVnd':parseOrderAmount(paid.text,'Đã trả'),'feeVnd':parseOrderAmount(fee.text,'Chi phí'),'discountVnd':parseOrderAmount(discount.text,'Giảm giá')});
       if(mounted)Navigator.pop(context,true);
     } catch(e){if(mounted)setState(()=>error='$e');}
     finally {if(mounted)setState(()=>saving=false);}
@@ -108,7 +110,9 @@ class _PurchaseEditScreenState extends State<PurchaseEditScreen> {
             const SizedBox(height:8),
             TextField(controller:prices[i],enabled:!saving,keyboardType:TextInputType.number,decoration:const InputDecoration(labelText:'Đơn giá nhập (đ)'),onChanged:(_)=>setState((){})),
           ]))),
-          TextField(controller:fee,enabled:!saving,keyboardType:TextInputType.number,decoration:const InputDecoration(labelText:'Chi phí nhập (đ)'),onChanged:(_)=>setState((){})),
+          TextField(controller:fee,enabled:!saving,keyboardType:TextInputType.number,decoration:const InputDecoration(labelText:'Phí nhà cung cấp (đ)'),onChanged:(_)=>setState((){})),
+          const SizedBox(height:8),
+          TextField(controller:discount,enabled:!saving,keyboardType:TextInputType.number,decoration:const InputDecoration(labelText:'Giảm giá nhập (đ)'),onChanged:(_)=>setState((){})),
           const SizedBox(height:8),
           TextField(controller:paid,enabled:!saving,keyboardType:TextInputType.number,decoration:const InputDecoration(labelText:'Đã trả NCC khi nhập (đ)')),
           const SizedBox(height:12),

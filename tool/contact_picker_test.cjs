@@ -14,7 +14,7 @@ test('only explicit name and tel requested; any additional fields omitted',async
     assert.equal(JSON.stringify(fields),'["name","tel"]');assert.equal(options.multiple,false);
     return [{name:['Khách A'],tel:['09123','09999'],address:['private']}];
   }}});
-  assert.deepEqual(JSON.parse(await w.familyappPickContacts()),[{name:'Khách A',phone:'09123'},{name:'Khách A',phone:'09999'}]);
+  assert.deepEqual(JSON.parse(await w.familyappPickContacts()),[{name:'Khách A',phone:'09123 / 09999'}]);
 });
 test('cancellation and insecure contexts are harmless',async()=>{
   const w=setup({contacts:{select:async()=>{throw {name:'AbortError'}}}});

@@ -26,6 +26,7 @@ class _MasterDataScreenState extends State<MasterDataScreen> {
   final streams=<String,Stream<QuerySnapshot<Map<String,dynamic>>>>{};
   Stream<QuerySnapshot<Map<String,dynamic>>> _stream(String name)=>streams.putIfAbsent(name,()=>FamilyApi.collection(name).snapshots(includeMetadataChanges:true));
   bool busy = false;
+  bool debtFirst=false;
   final search = TextEditingController();
 
   static const kinds = ['products', 'customers', 'suppliers'];
@@ -59,11 +60,11 @@ class _MasterDataScreenState extends State<MasterDataScreen> {
     if(result==null||!mounted||!sameSession)return;
     setState(()=>busy=true);
     try{
-      final key=contactPhoneKey(result['phone']??'');
+      final key=result['phone']??'';
       if(key.isNotEmpty){
         final all=await FamilyApi.collection(kind).get(const GetOptions(source:Source.server));
         if(!mounted||!sameSession)return;
-        final matches=all.docs.where((d)=>d.id!=id&&contactPhoneKey('${d.data()['phone']??''}')==key).toList();
+        final matches=all.docs.where((d)=>d.id!=id&&contactsSharePhone('${d.data()['phone']??''}',key)).toList();
         if(matches.isNotEmpty){
           final proceed=await showDialog<bool>(context:context,builder:(ctx)=>AlertDialog(
             title:const Text('Số điện thoại đã có'),
@@ -254,9 +255,11 @@ class _MasterDataScreenState extends State<MasterDataScreen> {
                       tab == 0 ? 'Tìm hải sản' : 'Tìm theo tên hoặc điện thoại',
                   border: const OutlineInputBorder()),
             )),
-        if(tab!=0) Align(alignment:Alignment.centerRight,child:Padding(padding:const EdgeInsets.symmetric(horizontal:12),child:TextButton.icon(
-          icon:const Icon(Icons.contacts_outlined),label:const Text('Thêm từ danh bạ'),onPressed:busy?null:_addFromContact,
-        ))),
+        if(tab!=0&&MediaQuery.viewInsetsOf(context).bottom==0) Padding(padding:const EdgeInsets.symmetric(horizontal:12),child:Wrap(spacing:8,runSpacing:4,children:[
+          ChoiceChip(label:const Text('Tên A–Z'),selected:!debtFirst,onSelected:(_)=>setState(()=>debtFirst=false)),
+          ChoiceChip(label:const Text('Nợ cao trước'),selected:debtFirst,onSelected:(_)=>setState(()=>debtFirst=true)),
+          TextButton.icon(icon:const Icon(Icons.contacts_outlined),label:const Text('Thêm từ danh bạ'),onPressed:busy?null:_addFromContact),
+        ])),
         if (tab == 0)
           Padding(
               padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
@@ -290,9 +293,15 @@ class _MasterDataScreenState extends State<MasterDataScreen> {
                 :CustomerSearch.matches('${row['name']??''}','${row['phone']??''}',query);
             }).toList()..sort((a,b)=>CustomerSearch.fold('${a.data()['name']??''}').compareTo(CustomerSearch.fold('${b.data()['name']??''}')));
             if(docs.isEmpty)return Center(child:Text(query.isNotEmpty?'Không tìm thấy kết quả.':tab==0?'Chưa có hải sản. Bấm “Nạp danh mục”.':'Chưa có đối tác. Bấm nút thêm để tạo.'));
-            Widget list(Map<String,int>? balances,bool cached)=>ListView.builder(
+            Widget list(Map<String,int>? balances,bool cached){
+              final sorted=[...docs];
+              if(debtFirst&&balances!=null)sorted.sort((a,b){
+                final cmp=(balances[b.id]??-1).compareTo(balances[a.id]??-1);
+                return cmp!=0?cmp:CustomerSearch.fold('${a.data()['name']??''}').compareTo(CustomerSearch.fold('${b.data()['name']??''}'));
+              });
+              return ListView.builder(
               padding:const EdgeInsets.fromLTRB(12,0,12,88),itemCount:docs.length,itemBuilder:(context,index){
-                final doc=docs[index],row=doc.data(),name='${row['name']??doc.id}';
+                final doc=sorted[index],row=doc.data(),name='${row['name']??doc.id}';
                 if(tab==0)return Card(child:ListTile(
                   leading:const CircleAvatar(child:Icon(Icons.set_meal_outlined)),
                   title:Text(name),subtitle:Text('${row['category']??'Khác'} · ${row['baseUnit']??'kg'}'),
@@ -318,6 +327,7 @@ class _MasterDataScreenState extends State<MasterDataScreen> {
                 ])));
               },
             );
+            }
             if(tab==0)return list(null,false);
             return StreamBuilder<QuerySnapshot<Map<String,dynamic>>>(stream:_stream('balances'),builder:(context,b){
               final data=b.data, prefix=tab==1?'customer_':'supplier_';
@@ -348,7 +358,7 @@ class _PartyFormState extends State<_PartyForm>{
     title:Text('${widget.editing?'Sửa':'Thêm'} ${widget.customer?'khách hàng':'nhà cung cấp'}'),
     content:SingleChildScrollView(child:Form(key:form,child:Column(mainAxisSize:MainAxisSize.min,children:[
       TextFormField(initialValue:values['name'],autofocus:true,textCapitalization:TextCapitalization.words,maxLength:120,decoration:const InputDecoration(labelText:'Tên *'),onChanged:(v)=>values['name']=v,validator:(v)=>v==null||v.trim().isEmpty?'Nhập tên':null),
-      TextFormField(initialValue:values['phone'],keyboardType:TextInputType.phone,maxLength:40,decoration:const InputDecoration(labelText:'Số điện thoại'),onChanged:(v)=>values['phone']=v),
+      TextFormField(initialValue:values['phone'],keyboardType:TextInputType.text,maxLength:240,decoration:const InputDecoration(labelText:'Các số điện thoại',helperText:'Ngăn cách bằng dấu /'),onChanged:(v)=>values['phone']=v),
       TextFormField(initialValue:values['address'],textCapitalization:TextCapitalization.sentences,maxLength:300,decoration:const InputDecoration(labelText:'Địa chỉ (không bắt buộc)'),onChanged:(v)=>values['address']=v),
       if(widget.initial['work']?.isNotEmpty==true)TextFormField(initialValue:values['work'],decoration:const InputDecoration(labelText:'Nơi làm việc (đã lưu trước đây)'),onChanged:(v)=>values['work']=v),
     ]))),

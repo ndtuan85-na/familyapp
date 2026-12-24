@@ -10,6 +10,8 @@ import 'models.dart';
 import 'pending_sync_screen.dart';
 import 'sales_export.dart';
 import 'sales_report.dart';
+import 'status_style.dart';
+import 'work_priority.dart';
 import 'store.dart';
 import 'v2_api.dart';
 
@@ -33,6 +35,7 @@ class _SalesDeliveryScreenState extends State<SalesDeliveryScreen> {
   late final household = sync.householdId;
   late SaleFilter filter = widget.initialFilter;
   SaleDateBasis basis = SaleDateBasis.scheduled;
+  SaleSort sort=SaleSort.priority;
   DateTimeRange? range;
   String query = '';
   final busy = <String>{}, selected = <String>{};
@@ -181,17 +184,7 @@ class _SalesDeliveryScreenState extends State<SalesDeliveryScreen> {
           final byRange = all.where((row) => row.inRange(basis,range?.start,range?.end)
             && (CustomerSearch.matches(row.name,row.phone,query) || (query.trim().isNotEmpty && CustomerSearch.fold(row.items).contains(CustomerSearch.fold(query))))).toList();
           final rows = byRange.where((row)=>row.matches(filter,now)).toList()
-            ..sort((a,b) {
-              if (a.pending != b.pending) return a.pending ? -1 : 1;
-              if (a.pending) {
-                final first = a.scheduled, second = b.scheduled;
-                if(first==null) return second==null ? a.id.compareTo(b.id) : 1;
-                if(second==null) return -1;
-                final compare=first.compareTo(second); return compare==0 ? a.id.compareTo(b.id) : compare;
-              }
-              final compare=(b.confirmed ?? b.created ?? DateTime(2000)).compareTo(a.confirmed ?? a.created ?? DateTime(2000));
-              return compare==0 ? a.id.compareTo(b.id) : compare;
-            });
+            ..sort((a,b)=>compareSaleRows(a,b,now,sort));
           final includedSelected = rows.where((r)=>selected.contains(r.id) && r.pending && !localActions.containsKey(r.id)).toList();
           final total=rows.fold<int>(0,(sum,r)=>sum+r.total);
           final today=DateUtils.dateOnly(now);
@@ -201,16 +194,25 @@ class _SalesDeliveryScreenState extends State<SalesDeliveryScreen> {
             children: [
               Card(child: Padding(padding: const EdgeInsets.all(14), child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
                 Wrap(spacing: 8,runSpacing: 6,children: [
-                  for(final f in [SaleFilter.pending,SaleFilter.delivered,SaleFilter.overdue,SaleFilter.cancelled,SaleFilter.all])
-                    ChoiceChip(label: Text('${saleFilterLabel(f)} · ${count(f)}'), selected: filter==f, onSelected: (_) => _setFilter(f)),
+                  for(final f in [SaleFilter.overdue,SaleFilter.pending,SaleFilter.delivered,SaleFilter.all,SaleFilter.cancelled])
+                    ChoiceChip(avatar:Icon(f==SaleFilter.overdue?Icons.warning_amber_rounded:f==SaleFilter.pending?Icons.local_shipping_outlined:f==SaleFilter.delivered?Icons.check_circle_outline:f==SaleFilter.cancelled?Icons.cancel_outlined:Icons.list_alt,size:17),
+                      label: Text('${saleFilterLabel(f)} · ${count(f)}'), selected: filter==f,
+                      selectedColor:StatusPill.colors(f==SaleFilter.overdue?StatusTone.urgent:f==SaleFilter.delivered?StatusTone.success:StatusTone.info).$1,
+                      onSelected: (_) => _setFilter(f)),
                 ]),
                 const SizedBox(height: 10),
                 TextField(onChanged:(v)=>setState((){query=v;selected.clear();}), decoration: const InputDecoration(prefixIcon: Icon(Icons.search), hintText:'Tên, số điện thoại, mặt hàng')),
+                const SizedBox(height:8),
+                DropdownButtonFormField<SaleSort>(value:sort,isExpanded:true,decoration:const InputDecoration(prefixIcon:Icon(Icons.sort),labelText:'Sắp xếp'),items:const [
+                  DropdownMenuItem(value:SaleSort.priority,child:Text('Ưu tiên giao hàng')),
+                  DropdownMenuItem(value:SaleSort.newest,child:Text('Đơn mới nhất')),
+                  DropdownMenuItem(value:SaleSort.value,child:Text('Giá trị cao nhất')),
+                ],onChanged:(v){if(v!=null)setState(()=>sort=v);}),
                 const SizedBox(height: 10),
                 Wrap(spacing: 6,runSpacing: 4,children: [
                   ChoiceChip(label:const Text('Mọi ngày'),selected:range==null,onSelected:(_)=>_setRange(null)),
                   ChoiceChip(label:const Text('Hôm nay'),selected:range!=null && DateUtils.isSameDay(range!.start,today)&&DateUtils.isSameDay(range!.end,today),
-                    onSelected:(_)=>_setRange(DateTimeRange(start:today,end:today))),
+                    onSelected:(_){setState(()=>basis=SaleDateBasis.scheduled);_setRange(DateTimeRange(start:today,end:today));}),
                   ActionChip(avatar:const Icon(Icons.date_range,size:18),label:Text(range==null?'Khoảng ngày':'${DateFormat('dd/MM').format(range!.start)} – ${DateFormat('dd/MM').format(range!.end)}'),onPressed:_chooseRange),
                 ]),
                 if(range!=null) Padding(padding:const EdgeInsets.only(top:8),child:DropdownButtonFormField<SaleDateBasis>(
@@ -255,7 +257,11 @@ class _SalesDeliveryScreenState extends State<SalesDeliveryScreen> {
   Widget _rowCard(SaleRow row,DateTime now) {
     final op=localActions[row.id];
     final enabled=row.pending && busy.isEmpty && op==null && !loadingLocal && !localError;
-    final statusColor=row.overdue(now)?const Color(0xffa65a0b):row.delivered?_green:row.cancelled?Colors.grey:const Color(0xff2872a7);
+    final tone=row.overdue(now)?StatusTone.urgent:row.delivered?StatusTone.success:row.cancelled?StatusTone.neutral:StatusTone.info;
+    final statusColor=StatusPill.colors(tone).$2;
+    final overdue=row.overdue(now);
+    final late=overdue?now.difference(row.scheduled!):Duration.zero;
+    final delay=late.inDays>0?'${late.inDays} ngày':late.inHours>0?'${late.inHours} giờ':late.inMinutes>0?'${late.inMinutes} phút':'dưới 1 phút';
     return Card(key: ValueKey(row.id), clipBehavior:Clip.antiAlias,child:Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -263,9 +269,12 @@ class _SalesDeliveryScreenState extends State<SalesDeliveryScreen> {
           leading: row.pending ? Checkbox(value:selected.contains(row.id),onChanged:enabled?(value)=>setState((){if(value==true){selected.add(row.id);}else{selected.remove(row.id);}}):null) : Icon(row.delivered?Icons.check_circle_outline:Icons.cancel_outlined,color:statusColor),
           title:Text(row.name,style:const TextStyle(fontWeight:FontWeight.w800)),
           subtitle:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
-            Text(row.statusLabel(now),style:TextStyle(color:statusColor,fontWeight:FontWeight.w700)),
+            Padding(padding:const EdgeInsets.symmetric(vertical:4),child:StatusPill(row.statusLabel(now),tone,overdue?Icons.warning_amber_rounded:row.delivered?Icons.check_circle_outline:row.cancelled?Icons.cancel_outlined:Icons.schedule)),
+            if(overdue)Text('Trễ $delay',style:TextStyle(color:statusColor,fontWeight:FontWeight.w700)),
             Text(row.phone.isEmpty?'Chưa có SĐT':row.phone),
             Text('Hẹn: ${row.scheduled==null?'Chưa rõ':_date(row.scheduled)}'),
+            if(row.pending&&row.scheduled==null)const StatusPill('Chưa có giờ hẹn',StatusTone.attention,Icons.event_busy),
+            if(row.delivered)Text('Đã giao: ${_date(row.confirmed)}'),
             Text(_vnd(row.total),style:const TextStyle(fontWeight:FontWeight.w800,color:_green)),
             if(op!=null && row.pending) Text(op.type=='confirmOrder'?'Đã lưu xác nhận trên máy · chờ đồng bộ':'Đã lưu yêu cầu hủy · chờ đồng bộ',style:const TextStyle(color:Color(0xffa65a0b))),
           ]),

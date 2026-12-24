@@ -11,8 +11,8 @@ function setup(fetch) {
 }
 test('checks server version from app subdirectory and never forces reload', async()=>{
   let target;
-  const [w,events]=setup(async(url,opts)=>{target=url;assert.equal(opts.cache,'no-store');return {ok:true,json:async()=>({version:'0.1.15'})};});
-  assert.equal(await w.familyappAvailableVersion(),'0.1.15');
+  const [w,events]=setup(async(url,opts)=>{target=url;assert.equal(opts.cache,'no-store');return {ok:true,json:async()=>({version:'0.1.16'})};});
+  assert.equal(await w.familyappAvailableVersion(),'0.1.16');
   assert.equal(target.pathname,'/familyapp/familyapp-version.json');
   assert.deepEqual(events,[]);
   w.familyappReload(); assert.deepEqual(events,['reload']);

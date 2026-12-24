@@ -138,9 +138,9 @@ class FamilyApi {
         fee = _int(payload['feeVnd'] ?? 0, 'Chi phí nhập'),
         discount = _int(payload['discountVnd'] ?? 0, 'Chiết khấu');
     final gross = orderGross(lines.map((l) => l['total'] as int));
-    if (kind == 'purchase' && discount != 0) throw StateError('Phiếu nhập không có chiết khấu bán.');
+    if (kind == 'purchase' && discount > gross) throw StateError('Giảm giá vượt tiền hàng nhập.');
     if (kind == 'purchase' && gross <= 0) throw StateError('Tổng tiền hàng nhập phải lớn hơn 0.');
-    if (kind == 'purchase' && paid > orderGross([gross, fee]))
+    if (kind == 'purchase' && paid > orderGross([gross - discount, fee]))
       throw StateError('Tiền trả vượt tổng tiền nhập.');
     if (kind == 'sale' && (discount > gross || paid > gross - discount))
       throw StateError('Tiền thu/chiết khấu vượt tổng tiền bán.');
@@ -218,9 +218,9 @@ class FamilyApi {
           final snap = await tx.get(scopedDoc('stock', pid));
           stock[pid] = snap.data() ?? {};
         }
-        final rows = _purchaseCostRows(cooked, fee, gross);
+        final rows = _purchaseCostRows(cooked, fee, gross, discount);
         final contributions = _purchaseContributions(rows);
-        final due = gross + fee - paid;
+        final due = gross - discount + fee - paid;
         final nextBalance = orderGross([_int(bal.data()?['balanceVnd'] ?? 0, 'Công nợ NCC'), due]);
         final versions = <String,int>{};
         checkSession();
@@ -241,7 +241,7 @@ class FamilyApi {
         tx.set(balRef, {'balanceVnd':nextBalance,'updatedAt':FieldValue.serverTimestamp()}, SetOptions(merge:true));
         tx.set(postedRef, {
           'kind':'purchase','counterpartyId':partyId,'counterpartyName':savedPartyName,
-          'relatedId':id,'lines':rows,'feeVnd':fee,'discountVnd':0,'paidVnd':paid,'dueVnd':due,
+          'relatedId':id,'lines':rows,'feeVnd':fee,'discountVnd':discount,'paidVnd':paid,'dueVnd':due,
           'returnedMilli':<String,int>{},'status':'posted','stockVersions':versions,
           'createdBy':actor,'createdAt':FieldValue.serverTimestamp(),'revision':0,
           'summary':_purchaseSummary(gross,paid,due),
@@ -259,7 +259,8 @@ class FamilyApi {
     });
   }
 
-  static List<Map<String,dynamic>> _purchaseCostRows(List<Map<String,dynamic>> lines,int fee,int gross) {
+  static List<Map<String,dynamic>> _purchaseCostRows(List<Map<String,dynamic>> lines,int fee,int gross,[int discount=0]) {
+    final discounts=purchaseDiscountParts(lines.map((l)=>l['total'] as int).toList(),discount);
     if (gross <= 0) throw StateError('Tổng tiền hàng nhập phải lớn hơn 0.');
     var allocated = 0;
     return List.generate(lines.length, (i) {
@@ -267,7 +268,7 @@ class FamilyApi {
       final part = i == lines.length - 1 ? fee - allocated
           : (BigInt.from(fee) * BigInt.from(line['total'] as int) ~/ BigInt.from(gross)).toInt();
       allocated += part;
-      return {...line, 'allocatedFeeVnd':part};
+      return {...line, 'allocatedFeeVnd':part,'allocatedDiscountVnd':discounts[i]};
     });
   }
 
@@ -276,7 +277,7 @@ class FamilyApi {
     for (final l in rows) {
       final p = result.putIfAbsent(l['productId'] as String, () => {'qty':0,'value':0,'count':0});
       p['qty'] = orderGross([p['qty']!,_int(l['baseMilli'],'Số lượng chuẩn',min:1)]);
-      p['value'] = orderGross([p['value']!,_int(l['total'],'Tiền hàng'),_int(l['allocatedFeeVnd'] ?? 0,'Phí')]);
+      p['value'] = orderGross([p['value']!,_int(l['total'],'Tiền hàng')-_int(l['allocatedDiscountVnd']??0,'Giảm giá'),_int(l['allocatedFeeVnd'] ?? 0,'Phí')]);
       p['count'] = p['count']! + 1;
     }
     return result;
@@ -306,7 +307,7 @@ class FamilyApi {
     }
     final returned = Map<String,dynamic>.from(doc['returnedMilli'] as Map? ?? const {});
     if (returned.values.any((x)=>x is num && x>0)) throw StateError('Phiếu đã phát sinh trả hàng, không được sửa.');
-    final originalDue = _int(order['grossVnd'],'Tiền hàng') + _int(order['feeVnd']??0,'Chi phí') - _int(order['paidVnd']??0,'Tiền trả');
+    final originalDue = _int(order['grossVnd'],'Tiền hàng') + _int(order['feeVnd']??0,'Chi phí') - _int(order['discountVnd']??0,'Giảm giá') - _int(order['paidVnd']??0,'Tiền trả');
     if (doc['dueVnd'] != originalDue) throw StateError('Phiếu đã phát sinh thanh toán công nợ, không được sửa.');
     final versions = Map<String,dynamic>.from(doc['stockVersions'] as Map? ?? const {});
     for (final e in stocks.entries) {
@@ -343,12 +344,14 @@ class FamilyApi {
     final lines = _normalizeLines(payload['lines'])['lines'] as List<Map<String,dynamic>>;
     final paid = _int(payload['paidVnd'],'Tiền trả'), fee = _int(payload['feeVnd'],'Chi phí');
     final gross = orderGross(lines.map((l)=>l['total'] as int));
-    final due = orderGross([gross,fee])-paid;
+    final discount = _int(payload['discountVnd']??0,'Giảm giá');
+    if(discount>gross)throw StateError('Giảm giá vượt tiền hàng.');
+    final due = orderGross([gross-discount,fee])-paid;
     if (gross<=0 || due<0) throw StateError('Tiền hàng hoặc tiền đã trả không hợp lệ.');
     final at = DateTime.tryParse('${payload['scheduledAt']}');
     if (at==null || at.isAfter(DateTime.now())) throw StateError('Ngày nhập không hợp lệ hoặc ở tương lai.');
     final party = _text(payload['counterpartyId'],'Nhà cung cấp',max:100);
-    final requestKey=jsonEncode({'revision':expected,'party':party,'date':at.toUtc().toIso8601String(),'lines':lines,'paid':paid,'fee':fee});
+    final requestKey=jsonEncode({'revision':expected,'party':party,'date':at.toUtc().toIso8601String(),'lines':lines,'paid':paid,'fee':fee,if(discount!=0)'discount':discount});
     final oref = ref('orders',orderId), audit = ref('documents','${orderId}_edit_$editId');
     await db.runTransaction<void>((tx) async {
       if (CloudSync.instance.currentUser?.uid!=actor || CloudSync.instance.householdId!=hid) throw StateError('Phiên đăng nhập đã thay đổi.');
@@ -362,6 +365,7 @@ class FamilyApi {
       final dref = ref('documents',o['documentId'] as String);
       final d = (await tx.get(dref)).data();
       if (d==null || d['relatedId']!=orderId || (d['revision']??0)!=expected) throw StateError('Chứng từ gốc đã thay đổi hoặc không khớp.');
+      if(!payload.containsKey('discountVnd')&&_int(o['discountVnd']??0,'Giảm giá')>0)throw StateError('Hãy cập nhật ứng dụng trước khi sửa phiếu có giảm giá.');
       final oldLines = (d['lines'] as List).map((x)=>Map<String,dynamic>.from(x as Map)).toList();
       if (lines.length!=oldLines.length) throw StateError('Không thêm hoặc xóa dòng hàng khi sửa phiếu đã ghi sổ.');
       final stocks = <String,Map<String,dynamic>>{}, products = <String,Map<String,dynamic>>{};
@@ -388,7 +392,7 @@ class FamilyApi {
       final newBal=party==oldParty?oldBal:_int((await tx.get(newBalRef)).data()?['balanceVnd']??0,'Công nợ NCC');
       final oldDue=_int(d['dueVnd'],'Công nợ phiếu');
       if(oldBal<oldDue) throw StateError('Công nợ không khớp, không thể sửa.');
-      final oldTotals=_purchaseContributions(oldLines), newRows=_purchaseCostRows(cooked,fee,gross),
+      final oldTotals=_purchaseContributions(oldLines), newRows=_purchaseCostRows(cooked,fee,gross,discount),
         newTotals=_purchaseContributions(newRows);
       final versions=<String,int>{};
       final nextStock=<String,Map<String,dynamic>>{};
@@ -414,9 +418,9 @@ class FamilyApi {
       final revision=expected+1, name='${supplier['name']??''}';
       final meta={'revision':revision,'editedBy':actor,'editedAt':FieldValue.serverTimestamp()};
       tx.update(oref,{...meta,'counterpartyId':party,'counterpartyName':name,'lines':cooked,
-        'grossVnd':gross,'feeVnd':fee,'paidVnd':paid,'scheduledAt':Timestamp.fromDate(at.toUtc())});
+        'grossVnd':gross,'feeVnd':fee,'discountVnd':discount,'paidVnd':paid,'scheduledAt':Timestamp.fromDate(at.toUtc())});
       tx.update(dref,{...meta,'counterpartyId':party,'counterpartyName':name,'lines':newRows,
-        'feeVnd':fee,'paidVnd':paid,'dueVnd':due,'stockVersions':versions,'summary':_purchaseSummary(gross,paid,due)});
+        'feeVnd':fee,'discountVnd':discount,'paidVnd':paid,'dueVnd':due,'stockVersions':versions,'summary':_purchaseSummary(gross,paid,due)});
       tx.set(audit,{'kind':'purchaseEditAudit','status':'audit','relatedId':orderId,'originalId':dref.id,
         'beforeOrder':o,'beforeDocument':d,'requestKey':requestKey,'revision':revision,'createdBy':actor,'createdAt':FieldValue.serverTimestamp()});
     });
@@ -547,6 +551,7 @@ class FamilyApi {
       } else {
         final sum = lines.fold<int>(0, (s, l) => s + (l['total'] as int));
         if (sum <= 0) throw StateError('Giá trị nhập phải lớn hơn 0.');
+        final discounts=purchaseDiscountParts(lines.map((l)=>l['total'] as int).toList(),discount);
         var allocated = 0;
         for (var i = 0; i < lines.length; i++) {
           final l = lines[i], s = stock[l['productId']]!;
@@ -556,15 +561,15 @@ class FamilyApi {
           allocated += feePart;
           s['qtyMilli'] = (s['qtyMilli'] as int) + (l['baseMilli'] as int);
           s['valueVnd'] =
-              (s['valueVnd'] as int) + (l['total'] as int) + feePart;
+              (s['valueVnd'] as int) + (l['total'] as int) + feePart - discounts[i];
           s['version'] = (s['version'] as int) + 1;
           gross += l['total'] as int;
-          itemRows.add({...l, 'allocatedFeeVnd': feePart});
+          itemRows.add({...l, 'allocatedFeeVnd': feePart,'allocatedDiscountVnd':discounts[i]});
         }
-        if (paid > gross + fee)
+        if (paid > gross + fee - discount)
           throw StateError('Tiền trả vượt tổng tiền nhập.');
       }
-      final due = kind == 'sale' ? gross - discount - paid : gross + fee - paid;
+      final due = kind == 'sale' ? gross - discount - paid : gross + fee - discount - paid;
       final oldBalance =
           _int(balanceSnap.data()?['balanceVnd'] ?? 0, 'Công nợ');
       final newBalance = oldBalance + due;
@@ -1221,6 +1226,7 @@ class FamilyApi {
           throw StateError('Số tiền vượt tổng tiền bán.');
       } else {
         if (gross == 0) throw StateError('Tổng nhập phải lớn hơn 0.');
+        final discounts=purchaseDiscountParts(lines.map((l)=>l['total'] as int).toList(),discount);
         var assigned = 0;
         for (var i = 0; i < lines.length; i++) {
           final l = lines[i],
@@ -1230,17 +1236,17 @@ class FamilyApi {
                   : fee * (l['total'] as int) ~/ gross;
           assigned += part;
           s['qtyMilli'] = (s['qtyMilli'] as int) + (l['baseMilli'] as int);
-          s['valueVnd'] = (s['valueVnd'] as int) + (l['total'] as int) + part;
+          s['valueVnd'] = (s['valueVnd'] as int) + (l['total'] as int) + part - discounts[i];
           s['version'] = (s['version'] as int) + 1;
           itemRows.add({
             ...l,
-            'allocatedFeeVnd': part,
+            'allocatedFeeVnd': part,'allocatedDiscountVnd':discounts[i],
             'productName': products[l['productId']]!['name'],
           });
         }
-        if (paid > gross + fee) throw StateError('Số tiền trả vượt tổng nhập.');
+        if (paid > gross + fee - discount) throw StateError('Số tiền trả vượt tổng nhập.');
       }
-      final due = kind == 'sale' ? gross - discount - paid : gross + fee - paid;
+      final due = kind == 'sale' ? gross - discount - paid : gross + fee - discount - paid;
       for (final i in ids) tx.set(_doc('stock', i), stock[i]!);
       final oldBalance = _int(bal.data()?['balanceVnd'] ?? 0, 'Công nợ');
       tx.set(
@@ -1523,7 +1529,7 @@ class FamilyApi {
         if (baseNumerator % 1000 != 0)
           throw StateError('Số lượng quy đổi không chính xác.');
         final originalCost = _int(source['total'], 'Tiền hàng') +
-            _int(source['allocatedFeeVnd'] ?? 0, 'Phí phân bổ');
+            _int(source['allocatedFeeVnd'] ?? 0, 'Phí phân bổ') - _int(source['allocatedDiscountVnd']??0,'Giảm giá phân bổ');
         final part = _portion(originalCost, nowReturned, originalQuantity) -
             _portion(originalCost, wasReturned, originalQuantity);
         refund += part;

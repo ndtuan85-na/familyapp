@@ -7,6 +7,7 @@ import 'cloud_sync.dart';
 import 'v2_api.dart';
 
 const _expenseCategories = <String>[
+  'Gửi hàng theo xe',
   'Vận chuyển / xăng dầu',
   'Đá lạnh',
   'Bao bì / thùng xốp',
@@ -15,6 +16,7 @@ const _expenseCategories = <String>[
   'Điện / nước',
   'Thuê mặt bằng / kho',
   'Hư hỏng / hao hụt',
+  'Hao phí khác',
   'Sửa chữa / dụng cụ',
   'Điện thoại / internet',
   'Khác',
@@ -24,13 +26,15 @@ String _money(int amount) =>
     '${NumberFormat.decimalPattern('vi_VN').format(amount)} đ';
 
 class ExpenseManagementScreen extends StatefulWidget {
-  const ExpenseManagementScreen({super.key});
+  const ExpenseManagementScreen({super.key,this.startWithAdd=false});
+  final bool startWithAdd;
   @override
   State<ExpenseManagementScreen> createState() =>
       _ExpenseManagementScreenState();
 }
 
 class _ExpenseManagementScreenState extends State<ExpenseManagementScreen> {
+  @override void initState(){super.initState();if(widget.startWithAdd)WidgetsBinding.instance.addPostFrameCallback((_) {if(mounted)_addExpense();});}
   int tab = 0;
   String? activePreset = 'Tháng này';
   late DateTime from = DateTime(DateTime.now().year, DateTime.now().month, 1);
@@ -96,7 +100,7 @@ class _ExpenseManagementScreenState extends State<ExpenseManagementScreen> {
               const Align(
                 alignment: Alignment.centerLeft,
                 child: Text(
-                    'Dùng cho chi phí hoạt động chung. Tiền trả nhà cung cấp ghi ở phiếu trả; phí gắn trực tiếp với lô hàng ghi trong phiếu nhập để tính vào giá vốn.'),
+                    'Dùng cho chi phí hoạt động chung. Tiền trả nhà cung cấp ghi ở phiếu trả; phí trả trực tiếp nhà cung cấp ghi trong phiếu nhập. Phí xe và hao phí trả bên ngoài ghi tại đây; không nhập trùng.'),
               ),
               const SizedBox(height: 12),
               DropdownButtonFormField<String>(

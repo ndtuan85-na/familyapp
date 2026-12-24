@@ -1,4 +1,5 @@
 import 'ledger_screen.dart';
+import 'expense_management_screen.dart';
 import 'customer_search.dart';
 import 'price_backup_screen.dart';
 import 'dart:async';
@@ -295,9 +296,10 @@ class _BookkeepingState extends State<BookkeepingScreen> {
       final gross = orderGross(totals);
       final paidAmount = parseOrderAmount(paid.text, 'Tiền đã trả');
       final feeAmount = kind == 'purchase' ? parseOrderAmount(fee.text, 'Chi phí thu mua') : 0;
-      final discountAmount = kind == 'sale' ? parseOrderAmount(discount.text, 'Giảm giá') : 0;
+      final discountAmount = parseOrderAmount(discount.text, 'Giảm giá');
       if (kind == 'purchase' && gross <= 0) return 'Tổng tiền hàng nhập phải lớn hơn 0.';
-      final due = kind == 'purchase' ? orderGross([gross, feeAmount]) : gross - discountAmount;
+      if(discountAmount>gross)return 'Giảm giá không được lớn hơn tiền hàng.';
+      final due = kind == 'purchase' ? orderGross([gross-discountAmount, feeAmount]) : gross - discountAmount;
       if (due < 0 || paidAmount > due) return 'Tiền thanh toán hoặc giảm giá vượt tổng tiền.';
     } on SaleStockLimit catch(e) {return e.toString().replaceFirst('SALE_STOCK_LIMIT: ','');}
       on StateError catch (e) { return '${e.message}'; }
@@ -326,7 +328,7 @@ class _BookkeepingState extends State<BookkeepingScreen> {
         'lines': data,
         'paidVnd': parseOrderAmount(paid.text, 'Số tiền đã trả'),
         'feeVnd': kind == 'purchase' ? parseOrderAmount(fee.text, 'Chi phí thu mua') : 0,
-        'discountVnd': kind == 'sale' ? parseOrderAmount(discount.text, 'Giảm giá') : 0,
+        'discountVnd': parseOrderAmount(discount.text, 'Giảm giá'),
         'scheduledAt': scheduledAt.toIso8601String(),
         if (kind == 'sale' && deliveryNote.text.trim().isNotEmpty) 'deliveryNote': deliveryNote.text.trim(),
       };
@@ -364,7 +366,7 @@ class _BookkeepingState extends State<BookkeepingScreen> {
       } catch (_) {
         // Preserve the original error when local storage cannot be read.
       }
-      var detail = 'v0.1.15 · $e';
+      var detail = 'v0.1.16 · $e';
       if (detail.contains('not-found') || detail.contains('NOT_FOUND')) {
         detail =
             'Không tìm thấy dữ liệu cần thiết. Kiểm tra lại danh mục và khách hàng/nhà cung cấp.';
@@ -420,7 +422,7 @@ class _BookkeepingState extends State<BookkeepingScreen> {
       context: context,
       builder: (dialogContext) => AlertDialog(
         title: const Text('Thêm khách mới'),
-        content: Column(mainAxisSize: MainAxisSize.min, children: [
+        content: SingleChildScrollView(child:Column(mainAxisSize: MainAxisSize.min, children: [
           TextField(
               controller: nameController,
               autofocus: true,
@@ -428,10 +430,10 @@ class _BookkeepingState extends State<BookkeepingScreen> {
           const SizedBox(height: 12),
           TextField(
               controller: phoneController,
-              keyboardType: TextInputType.phone,
+              keyboardType: TextInputType.text, maxLength:240,
               decoration: const InputDecoration(
-                  labelText: 'Số điện thoại (không bắt buộc)')),
-        ]),
+                  labelText: 'Các số điện thoại (tùy chọn)',helperText:'Ngăn cách bằng dấu /')),
+        ])),
         actions: [
           TextButton(
               onPressed: () => Navigator.pop(dialogContext),
@@ -439,9 +441,9 @@ class _BookkeepingState extends State<BookkeepingScreen> {
           FilledButton(
               onPressed: () {
                 final name = nameController.text.trim();
-                if (name.isEmpty) return;
+                if (name.isEmpty||name.length>120||phoneController.text.length>240) return;
                 Navigator.pop(dialogContext,
-                    {'name': name, 'phone': phoneController.text.trim()});
+                    {'name': name, 'phone': contactPhones(phoneController.text).join(' / ')});
               },
               child: const Text('Dùng khách này')),
         ],
@@ -460,8 +462,8 @@ class _BookkeepingState extends State<BookkeepingScreen> {
     final chosen=await Navigator.push<Map<String,String>>(context,MaterialPageRoute(builder:(_)=>const PhoneContactsScreen()));
     if(chosen==null||!mounted)return;
     if(_formOwner!=CloudSync.instance.currentUser?.uid||_formHousehold!=CloudSync.instance.householdId)return;
-    final key=contactPhoneKey(chosen['phone']??'');
-    final matches=key.isEmpty?<_MasterRecord>[]:docs.where((d)=>contactPhoneKey('${d.data['phone']??''}')==key).toList();
+    final key=chosen['phone']??'';
+    final matches=key.isEmpty?<_MasterRecord>[]:docs.where((d)=>contactsSharePhone('${d.data['phone']??''}',key)).toList();
     if(matches.isNotEmpty) {
       final existing=await showDialog<String>(context:context,builder:(ctx)=>AlertDialog(
         title:const Text('Số điện thoại đã có trong FamilyApp'),
@@ -602,13 +604,13 @@ class _BookkeepingState extends State<BookkeepingScreen> {
     final goodsTotal = _estimatedGross();
     final paidAmount = _amountValue(paid);
     final feeAmount = kind == 'purchase' ? _amountValue(fee) : 0;
-    final discountAmount = kind == 'sale' ? _amountValue(discount) : 0;
+    final discountAmount = _amountValue(discount);
     final dueBeforePayment = kind == 'purchase'
-        ? goodsTotal + feeAmount
+        ? goodsTotal - discountAmount + feeAmount
         : (goodsTotal - discountAmount).clamp(0, goodsTotal);
     final remaining = dueBeforePayment - paidAmount;
     final paymentInvalid =
-        remaining < 0 || (kind == 'sale' && discountAmount > goodsTotal);
+        remaining < 0 || (discountAmount > goodsTotal);
     return Scaffold(
         appBar: AppBar(title: Text(kind == 'purchase' ? 'Nhập hàng' : 'Bán hàng')),
         body: SafeArea(top: false, bottom: false, child: Center(child: ConstrainedBox(
@@ -650,21 +652,14 @@ class _BookkeepingState extends State<BookkeepingScreen> {
                   ]);
                 }
                 return Column(children: [
-                  DropdownButtonFormField<String>(
-                    isExpanded: true,
-                    value: selected.isEmpty ? null : partyId,
-                    decoration: InputDecoration(
-                        labelText: docs.isEmpty
-                            ? 'Chưa có nhà cung cấp'
-                            : 'Nhà cung cấp'),
-                    items: docs
-                        .map((e) => DropdownMenuItem(
-                            value: e.id,
-                            child: Text('${e.data['name'] ?? e.id}')))
-                        .toList(),
-                    onChanged: (v) => setState(() => partyId = v),
-                  ),
-                  if (docs.isEmpty)
+                  SizedBox(width:double.infinity,child:OutlinedButton.icon(
+                    icon:const Icon(Icons.storefront_outlined),
+                    label:Text(selected.isEmpty?'Tìm nhà cung cấp':'${selected.first.data['name']}',overflow:TextOverflow.ellipsis),
+                    onPressed:() async {
+                      final id=await chooseCustomer(context,[for(final d in docs){'id':d.id,'name':'${d.data['name']??d.id}','phone':'${d.data['phone']??''}'}],title:'Chọn nhà cung cấp');
+                      if(id!=null&&mounted)setState(()=>partyId=id);
+                    },
+                  )),
                     Align(
                       alignment: Alignment.centerLeft,
                       child: TextButton.icon(
@@ -837,7 +832,7 @@ class _BookkeepingState extends State<BookkeepingScreen> {
                             alignment: Alignment.centerLeft,
                             child: Text(
                                 'Đang dùng danh mục và tồn kho đã lưu trên thiết bị.')),
-                      OutlinedButton.icon(
+                      FilledButton.tonalIcon(
                           onPressed: lines.length >= 100 ? null : () =>
                               setState(() => lines.add(LineDraft())),
                           icon: const Icon(Icons.add),
@@ -863,18 +858,21 @@ class _BookkeepingState extends State<BookkeepingScreen> {
           TextButton.icon(
             onPressed: () => setState(() => showAdjustments = !showAdjustments),
             icon: Icon(showAdjustments ? Icons.expand_less : Icons.expand_more),
-            label: Text(kind == 'purchase' ? 'Chi phí thu mua (nếu có)' : 'Giảm giá (nếu có)'),
+            label: Text(kind == 'purchase' ? 'Giảm giá & phí nhà cung cấp' : 'Giảm giá (nếu có)'),
           ),
           if (kind == 'purchase' && (showAdjustments || fee.text != '0')) ...[
             const SizedBox(height: 8),
             TextField(controller: fee, keyboardType: TextInputType.number,
-              onChanged: (_) => setState(() {}), decoration: const InputDecoration(labelText: 'Chi phí thu mua (đ)')),
+              onChanged: (_) => setState(() {}), decoration: const InputDecoration(labelText: 'Phí trả nhà cung cấp (đ)',helperText:'Không gồm tiền trả bên vận chuyển')),
           ],
-          if (kind == 'sale' && (showAdjustments || discount.text != '0')) ...[
+          if (showAdjustments || discount.text != '0') ...[
             const SizedBox(height: 8),
             TextField(controller: discount, keyboardType: TextInputType.number,
               onChanged: (_) => setState(() {}), decoration: const InputDecoration(labelText: 'Giảm giá (đ)')),
           ],
+          OutlinedButton.icon(onPressed:()=>Navigator.push(context,MaterialPageRoute(builder:(_)=>const ExpenseManagementScreen(startWithAdd:true))),
+            icon:const Icon(Icons.local_shipping_outlined),label:const Text('Chi phí gửi xe / hao phí khác')),
+          const Text('Ghi riêng khoản trả bên ngoài; không cộng vào nợ nhà cung cấp.',style:TextStyle(fontSize:12)),
           const SizedBox(height: 12),
           if (kind == 'sale') ...[
             TextButton.icon(
@@ -898,8 +896,8 @@ class _BookkeepingState extends State<BookkeepingScreen> {
                   const SizedBox(height: 8),
                   _estimateRow('Tiền hàng', _formatVnd(goodsTotal)),
                   if (kind == 'purchase' && feeAmount > 0)
-                    _estimateRow('Chi phí thu mua', _formatVnd(feeAmount)),
-                  if (kind == 'sale' && discountAmount > 0)
+                    _estimateRow('Phí nhà cung cấp', _formatVnd(feeAmount)),
+                  if (discountAmount > 0)
                     _estimateRow('Giảm giá', '- ${_formatVnd(discountAmount)}'),
                   _estimateRow(
                       kind == 'sale' ? 'Khách đã trả' : 'Đã trả nhà cung cấp',
@@ -921,7 +919,7 @@ class _BookkeepingState extends State<BookkeepingScreen> {
                     Padding(
                       padding: const EdgeInsets.only(top: 6),
                       child: Text(
-                        kind == 'sale' && discountAmount > goodsTotal
+                        discountAmount > goodsTotal
                             ? 'Giảm giá không được lớn hơn tiền hàng.'
                             : 'Tiền đã trả/thu đang vượt số phải thanh toán.',
                         style: TextStyle(
@@ -933,11 +931,10 @@ class _BookkeepingState extends State<BookkeepingScreen> {
             ),
           ),
           const SizedBox(height: 8),
-          if (_draftError() != null)
-            Text(_draftError()!, style: TextStyle(color: Theme.of(context).colorScheme.error, fontSize: 12)),
+
           const SizedBox(height: 16),
         ]))))),
-        bottomNavigationBar: SafeArea(
+        bottomNavigationBar: MediaQuery.viewInsetsOf(context).bottom>0 ? null : SafeArea(
           top: false,
           child: Align(alignment: Alignment.topCenter, heightFactor: 1, child: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 752),
@@ -948,6 +945,7 @@ class _BookkeepingState extends State<BookkeepingScreen> {
                 const Expanded(child: Text('Tổng phải thanh toán', style: TextStyle(fontSize: 12))),
                 Flexible(child: Text(_formatVnd(dueBeforePayment.toInt()), textAlign: TextAlign.end, style: const TextStyle(fontSize: 19, fontWeight: FontWeight.w800))),
               ]),
+              if(_draftError()!=null) Text(_draftError()!,maxLines:2,overflow:TextOverflow.ellipsis,style:TextStyle(color:Theme.of(context).colorScheme.error,fontSize:12)),
               const SizedBox(height: 8),
               FilledButton.icon(
                 onPressed: busy || paymentInvalid || _draftError() != null ? null : save,
@@ -1036,7 +1034,7 @@ class _OrderCustomerPickerState extends State<_OrderCustomerPicker> {
       padding: EdgeInsets.fromLTRB(
           16, 4, 16, 16 + MediaQuery.viewInsetsOf(context).bottom),
       child: SizedBox(
-          height: MediaQuery.sizeOf(context).height * .72,
+          height: (MediaQuery.sizeOf(context).height-MediaQuery.viewInsetsOf(context).bottom).clamp(0.0,double.infinity).toDouble()*.72,
           child: Column(children: [
             Text('Chọn khách đã mua',
                 style: Theme.of(context).textTheme.titleLarge),
@@ -1104,7 +1102,7 @@ class _ProductPickerState extends State<_ProductPicker> {
       padding: EdgeInsets.fromLTRB(
           16, 4, 16, 16 + MediaQuery.viewInsetsOf(context).bottom),
       child: SizedBox(
-          height: MediaQuery.sizeOf(context).height * .75,
+          height: (MediaQuery.sizeOf(context).height-MediaQuery.viewInsetsOf(context).bottom).clamp(0.0,double.infinity).toDouble()*.75,
           child: Column(children: [
             Text('Tìm hải sản', style: Theme.of(context).textTheme.titleLarge),
             const SizedBox(height: 12),

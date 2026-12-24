@@ -53,3 +53,16 @@ int orderLineTotal(int quantity, int price) =>
 
 int orderGross(Iterable<int> totals) => _safeOrderInt(
     totals.fold(BigInt.zero, (sum, item) => sum + BigInt.from(item)), 'Tổng tiền hàng');
+
+
+/// Distribute discount cumulatively to keep every row non-negative and total exact.
+List<int> purchaseDiscountParts(List<int> totals,int discount) {
+  final gross=orderGross(totals);
+  if(gross<=0||discount<0||discount>gross)throw StateError('Giảm giá nhập không hợp lệ.');
+  var running=0, previous=0;
+  return totals.map((total){
+    running+=total;
+    final next=(BigInt.from(running)*BigInt.from(discount)~/BigInt.from(gross)).toInt();
+    final part=next-previous;previous=next;return part;
+  }).toList();
+}
