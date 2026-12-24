@@ -219,7 +219,7 @@ class _FamilyHomeScreenState extends State<FamilyHomeScreen> with WidgetsBinding
           BrandLogo(size: 40), SizedBox(width: 8),
           Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
             Text('TÂM AN', style: TextStyle(fontSize: 19, letterSpacing: 1, fontWeight: FontWeight.w800)),
-            Text('Hải sản gia đình · v0.1.16', style: TextStyle(fontSize: 11, color: Color(0xff6b817c)), overflow: TextOverflow.ellipsis),
+            Text('Hải sản gia đình · v0.1.18', style: TextStyle(fontSize: 11, color: Color(0xff6b817c)), overflow: TextOverflow.ellipsis),
           ])),
         ]),
         actions: [
@@ -291,7 +291,7 @@ class _SettingsScreenState extends State<_SettingsScreen>{
         title:const Text('Cài FamilyApp'),content:const Text('Mở FamilyApp trong Safari → Chia sẻ → Thêm vào màn hình chính → Mở dưới dạng ứng dụng web nếu có. Hai người đăng nhập bằng tài khoản riêng, cùng hộ gia đình. Không xóa dữ liệu trang web khi còn giao dịch chờ đồng bộ.'),
         actions:[TextButton(onPressed:()=>Navigator.pop(ctx),child:const Text('Đóng'))],
       ))),
-      const Padding(padding:EdgeInsets.all(12),child:Text('FamilyApp v0.1.16',textAlign:TextAlign.center,style:TextStyle(color:Colors.grey))),
+      const Padding(padding:EdgeInsets.all(12),child:Text('FamilyApp v0.1.18',textAlign:TextAlign.center,style:TextStyle(color:Colors.grey))),
     ]));
 }
 
@@ -517,7 +517,7 @@ class _InventoryDataState extends State<_InventoryData> {
       final rows = catalog.docs.where((d) {
         final count = amount(byId[d.id]?['qtyMilli']);
         return (!onlyAvailable || count > 0) &&
-          CustomerSearch.fold('${d.data()['name'] ?? ''}').contains(CustomerSearch.fold(query));
+          CustomerSearch.matches('${d.data()['name'] ?? ''}', '', query, extra:'${d.data()['category'] ?? ''}');
       }).toList()..sort((a,b) {if(highValue){final c=amount(byId[b.id]?['valueVnd']).compareTo(amount(byId[a.id]?['valueVnd']));if(c!=0)return c;}return CustomerSearch.fold('${a.data()['name']}').compareTo(CustomerSearch.fold('${b.data()['name']}'));});
       return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         Card(child: Padding(padding: const EdgeInsets.all(14), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [

@@ -14,6 +14,7 @@ import 'status_style.dart';
 import 'work_priority.dart';
 import 'store.dart';
 import 'v2_api.dart';
+import 'v2_screen.dart';
 
 typedef _Snapshot = QuerySnapshot<Map<String, dynamic>>;
 const _green = Color(0xff076f62);
@@ -110,6 +111,21 @@ class _SalesDeliveryScreenState extends State<SalesDeliveryScreen> {
       ],
     )) ?? false;
 
+  Future<void> _edit(SaleRow row) async {
+    if(!validSession||!row.pending||busy.isNotEmpty||loadingLocal||localError||localActions.containsKey(row.id))return;
+    setState(()=>busy.add(row.id));
+    try{
+      final pending=await Store.instance.pendingOperations(uid:owner,householdId:household);
+      if(pending.any((op)=>op.payload['orderId']==row.id||op.payload['idempotencyKey']==row.id))throw StateError('Đơn có thao tác chờ đồng bộ.');
+      if(!mounted||!validSession)return;
+      final data=await FamilyApi.saleForEdit(row.id);
+      if(!mounted||!validSession)return;
+      final changed=await Navigator.push<bool>(context,MaterialPageRoute(builder:(_)=>BookkeepingScreen(initialKind:'sale',editOrderId:row.id,editData:data)));
+      if(mounted&&changed==true){selected.remove(row.id);_message('Đã lưu thay đổi đơn chưa giao.');}
+    }catch(e){_message('Không mở được đơn để sửa: $e');}
+    finally{if(mounted){setState(()=>busy.remove(row.id));await _readLocal();}}
+  }
+
   Future<void> _action(List<SaleRow> rows, {required bool confirm}) async {
     if (!validSession || busy.isNotEmpty || loadingLocal || localError) return;
     final eligible = rows.where((r) => r.pending && !localActions.containsKey(r.id)).toList();
@@ -129,7 +145,7 @@ class _SalesDeliveryScreenState extends State<SalesDeliveryScreen> {
     for (final row in eligible) {
       if (!validSession) break;
       try {
-        final synced = await sync.queueOrderAction(confirm ? 'confirmOrder' : 'cancelOrder', row.id);
+        final synced = await sync.queueOrderAction(confirm ? 'confirmOrder' : 'cancelOrder', row.id,expectedRevision:(row.data['revision'] as num?)?.toInt()??0);
         if (synced) { done++; } else { queued++; }
       } catch(e) { failed++; lastError = '$e'; }
     }
@@ -182,7 +198,7 @@ class _SalesDeliveryScreenState extends State<SalesDeliveryScreen> {
             return SaleRow(doc.id,row,contacts['${row['counterpartyId']}'] ?? const <String,dynamic>{},_timestamp);
           }).toList();
           final byRange = all.where((row) => row.inRange(basis,range?.start,range?.end)
-            && (CustomerSearch.matches(row.name,row.phone,query) || (query.trim().isNotEmpty && CustomerSearch.fold(row.items).contains(CustomerSearch.fold(query))))).toList();
+            && (CustomerSearch.matches(row.name,row.phone,query) || (query.trim().isNotEmpty && CustomerSearch.matches(row.items,'',query)))).toList();
           final rows = byRange.where((row)=>row.matches(filter,now)).toList()
             ..sort((a,b)=>compareSaleRows(a,b,now,sort));
           final includedSelected = rows.where((r)=>selected.contains(r.id) && r.pending && !localActions.containsKey(r.id)).toList();
@@ -244,7 +260,7 @@ class _SalesDeliveryScreenState extends State<SalesDeliveryScreen> {
               if(unknown)
                 const Card(child:ListTile(title:Text('Chưa có danh sách xác nhận từ máy chủ'),subtitle:Text('Kết nối mạng để xem đơn của cả hai thành viên.')))
               else if(rows.isEmpty) const Card(child:ListTile(title:Text('Không có đơn phù hợp')))
-              else for(final row in rows) _rowCard(row,now),
+              else for(final row in rows) _rowCard(row,now,od.metadata.isFromCache||od.metadata.hasPendingWrites),
               const SizedBox(height:6),
               const Text('Đơn cũ đã xác nhận xuất được xếp vào Đã giao theo quy trình trước đây. Đơn chưa giao không làm giảm kho cho đến khi xác nhận.',style:TextStyle(fontSize:12,color:Colors.grey)),
             ],
@@ -254,7 +270,7 @@ class _SalesDeliveryScreenState extends State<SalesDeliveryScreen> {
     );
   }
 
-  Widget _rowCard(SaleRow row,DateTime now) {
+  Widget _rowCard(SaleRow row,DateTime now,bool orderCached) {
     final op=localActions[row.id];
     final enabled=row.pending && busy.isEmpty && op==null && !loadingLocal && !localError;
     final tone=row.overdue(now)?StatusTone.urgent:row.delivered?StatusTone.success:row.cancelled?StatusTone.neutral:StatusTone.info;
@@ -284,6 +300,7 @@ class _SalesDeliveryScreenState extends State<SalesDeliveryScreen> {
               if(row.address.isNotEmpty) Text('Địa chỉ: ${row.address}'),
               if(row.note.isNotEmpty) Text('Ghi chú: ${row.note}'),
               Text('Người lập: ${_actor(row.creator)} · ${_date(row.created)}'),
+              if(row.data['editedBy'] is String) Text('Sửa lần cuối: ${_actor(row.data['editedBy'] as String)} · ${_date(_timestamp(row.data['editedAt']))}'),
               if(row.delivered) Text('Xác nhận: ${_actor(row.confirmer)} · ${_date(row.confirmed)}'),
               Text('Đã thu khi lập: ${_vnd(row.paid)}'),
               Text('Còn phải thu khi lập: ${_vnd(row.unpaidAtOrder)} (không phải công nợ hiện tại)'),
@@ -301,12 +318,15 @@ class _SalesDeliveryScreenState extends State<SalesDeliveryScreen> {
         if (row.pending)
           Padding(
             padding: const EdgeInsets.fromLTRB(14, 4, 14, 12),
-            child: FilledButton.icon(
+            child: Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
+              OutlinedButton.icon(onPressed:enabled&&!orderCached?()=>_edit(row):null,icon:const Icon(Icons.edit_outlined),label:Text(orderCached?'Sửa đơn (cần mạng)':'Sửa đơn')),
+              const SizedBox(height:6),
+              FilledButton.icon(
               onPressed: enabled ? () => _action([row], confirm: true) : null,
               icon: const Icon(Icons.check_circle_outline),
               label: Text(busy.contains(row.id) ? 'Đang xử lý…'
                   : op != null ? 'Chờ đồng bộ' : 'Xác nhận đã giao'),
-            ),
+            )]),
           ),
       ],
     ));

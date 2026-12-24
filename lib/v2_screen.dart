@@ -1,6 +1,7 @@
 import 'ledger_screen.dart';
 import 'expense_management_screen.dart';
 import 'customer_search.dart';
+import 'suggestion_history.dart';
 import 'price_backup_screen.dart';
 import 'dart:async';
 import 'package:flutter/material.dart';
@@ -19,14 +20,18 @@ import 'sale_stock.dart';
 import 'phone_contacts_screen.dart';
 
 class BookkeepingScreen extends StatefulWidget {
-  const BookkeepingScreen({super.key, required this.initialKind});
+  const BookkeepingScreen({super.key, required this.initialKind,this.editOrderId,this.editData}):assert(editOrderId==null||(initialKind=='sale'&&editData!=null));
   final String initialKind;
+  final String? editOrderId;
+  final Map<String,dynamic>? editData;
   @override
   State<BookkeepingScreen> createState() => _BookkeepingState();
 }
 
 class _BookkeepingState extends State<BookkeepingScreen> {
   late final String kind = widget.initialKind == 'purchase' ? 'purchase' : 'sale';
+  bool get editing=>widget.editOrderId!=null;
+  int editRevision=0;
   bool showAdjustments = false;
   bool showDeliveryNote = false;
   final deliveryNote = TextEditingController();
@@ -47,9 +52,12 @@ class _BookkeepingState extends State<BookkeepingScreen> {
   Map<String, int> _cachedStock = {};
   bool _cacheLoaded = false;
   bool _loadingCache = false;
-  final Set<String> _previouslyPurchased = {};
-  final Map<String, int> _customerPurchases = {};
-  final Map<String, int> _customerLastSale = {};
+  SuggestionHistory _history = SuggestionHistory.fromRows([], (_) => 0);
+  bool _historyFromServer = false;
+  Set<String> get _previouslyPurchased => _history.purchased;
+  int _historyMillis(dynamic value) => value is Timestamp
+      ? value.millisecondsSinceEpoch
+      : DateTime.tryParse('$value')?.millisecondsSinceEpoch ?? 0;
   late DateTime scheduledAt = kind == 'purchase' ? DateTime.now() : DateTime.now().add(const Duration(hours:1));
   String operationKey = const Uuid().v4();
   final lines = <LineDraft>[LineDraft()];
@@ -61,6 +69,34 @@ class _BookkeepingState extends State<BookkeepingScreen> {
     super.initState();
     _formOwner = CloudSync.instance.currentUser?.uid;
     _formHousehold = CloudSync.instance.householdId;
+    if(editing){
+      final data=widget.editData!;
+      final order=data['order'] as Map<String,dynamic>;
+      final products=data['products'] as Map<String,Map<String,dynamic>>;
+      editRevision=(order['revision'] as num?)?.toInt()??0;
+      partyId=order['counterpartyId'] as String?;
+      final date=order['scheduledAt'];
+      if(date is Timestamp)scheduledAt=date.toDate().toLocal();
+      paid.text='${order['paidVnd']??0}';
+      discount.text='${order['discountVnd']??0}';
+      showAdjustments=discount.text!='0';
+      deliveryNote.text='${order['deliveryNote']??''}';
+      showDeliveryNote=deliveryNote.text.isNotEmpty;
+      for(final l in lines)l.dispose();
+      lines.clear();
+      for(final raw in (order['lines'] as List).cast<Map>()){
+        final l=LineDraft();
+        l.product=raw['productId'] as String;
+        l.productName='${raw['productName']??l.product}';
+        l.productData=products[l.product];
+        l.unit.text='${raw['unit']??'kg'}';
+        l.qty.text=((raw['quantityMilli'] as num)/1000).toStringAsFixed(3);
+        l.factor.text=((raw['factorMilli'] as num)/1000).toStringAsFixed(3);
+        l.price.text='${raw['unitPrice']??0}';
+        lines.add(l);
+      }
+      if(lines.isEmpty)lines.add(LineDraft());
+    }
     _refreshLocalCache();
     _cacheSub =
         Store.instance.changes.stream.listen((_) => _refreshLocalCache());
@@ -84,42 +120,12 @@ class _BookkeepingState extends State<BookkeepingScreen> {
     _customersStream = FamilyApi.collection('customers').snapshots();
     _suppliersStream = FamilyApi.collection('suppliers').snapshots();
     _historySub =
-        FamilyApi.collection('documents').snapshots().listen((snapshot) {
-      final purchased = <String>{};
-      final customerPurchases = <String, int>{};
-      final customerLastSale = <String, int>{};
-      for (final doc in snapshot.docs) {
-        final data = doc.data();
-        if (data['status'] != 'posted') continue;
-        if (data['kind'] == 'purchase') {
-          for (final raw in (data['lines'] as List? ?? const [])) {
-            if (raw is Map && raw['productId'] is String)
-              purchased.add(raw['productId'] as String);
-          }
-        } else if (data['kind'] == 'sale') {
-          final customer = '${data['counterpartyId'] ?? ''}';
-          if (customer.isNotEmpty) {
-            customerPurchases[customer] =
-                (customerPurchases[customer] ?? 0) + 1;
-            final ts = data['createdAt'];
-            final millis = ts is Timestamp ? ts.millisecondsSinceEpoch : 0;
-            if (millis > (customerLastSale[customer] ?? 0))
-              customerLastSale[customer] = millis;
-          }
-        }
-      }
-      if (mounted)
-        setState(() {
-          _previouslyPurchased
-            ..clear()
-            ..addAll(purchased);
-          _customerPurchases
-            ..clear()
-            ..addAll(customerPurchases);
-          _customerLastSale
-            ..clear()
-            ..addAll(customerLastSale);
-        });
+        FamilyApi.collection('documents').snapshots(includeMetadataChanges:true).listen((snapshot) {
+      if (!mounted || (snapshot.metadata.isFromCache && snapshot.docs.isEmpty)) return;
+      setState(() {
+        _history = SuggestionHistory.fromRows(snapshot.docs.map((doc)=>doc.data()), _historyMillis);
+        if (!snapshot.metadata.isFromCache) _historyFromServer = true;
+      });
     }, onError: (_) {});
   }
 
@@ -149,30 +155,6 @@ class _BookkeepingState extends State<BookkeepingScreen> {
         Store.instance.cachedMaster(hid, 'documents'),
       ]);
       if (!mounted) return;
-      final purchased = <String>{};
-      final customerPurchases = <String, int>{};
-      final customerLastSale = <String, int>{};
-      for (final document in results[4]) {
-        if (document['status'] != 'posted') continue;
-        if (document['kind'] == 'purchase') {
-          for (final raw in (document['lines'] as List? ?? const [])) {
-            if (raw is Map && raw['productId'] is String)
-              purchased.add(raw['productId'] as String);
-          }
-        } else if (document['kind'] == 'sale') {
-          final customerId = '${document['counterpartyId'] ?? ''}';
-          if (customerId.isNotEmpty) {
-            customerPurchases[customerId] =
-                (customerPurchases[customerId] ?? 0) + 1;
-            final date = DateTime.tryParse('${document['createdAt'] ?? ''}');
-            if (date != null &&
-                date.millisecondsSinceEpoch >
-                    (customerLastSale[customerId] ?? 0)) {
-              customerLastSale[customerId] = date.millisecondsSinceEpoch;
-            }
-          }
-        }
-      }
       setState(() {
         _cachedProducts = results[0].map(_MasterRecord.fromMap).toList();
         _cachedCustomers = results[1].map(_MasterRecord.fromMap).toList();
@@ -181,9 +163,7 @@ class _BookkeepingState extends State<BookkeepingScreen> {
           for (final row in results[3])
             '${row['id']}': (row['qtyMilli'] as num?)?.toInt() ?? 0
         };
-        _previouslyPurchased.addAll(purchased);
-        _customerPurchases.addAll(customerPurchases);
-        _customerLastSale.addAll(customerLastSale);
+        if (!_historyFromServer) _history = SuggestionHistory.fromRows(results[4], _historyMillis);
         _cacheLoaded = true;
       });
     } catch (error, stack) {
@@ -218,6 +198,7 @@ class _BookkeepingState extends State<BookkeepingScreen> {
     if (l.price.text.trim().isEmpty) throw StateError('Nhập đơn giá.');
     final price = parseOrderAmount(l.price.text, 'Đơn giá');
     orderLineTotal(q, price);
+    if(editing&&l.productData==null)throw StateError('Mặt hàng không còn trong danh mục. Chọn lại mặt hàng.');
     if (l.productData != null) {
       final product = l.productData!;
       final base = product['baseUnit'];
@@ -332,6 +313,16 @@ class _BookkeepingState extends State<BookkeepingScreen> {
         'scheduledAt': scheduledAt.toIso8601String(),
         if (kind == 'sale' && deliveryNote.text.trim().isNotEmpty) 'deliveryNote': deliveryNote.text.trim(),
       };
+      if(editing){
+        final queued=await Store.instance.pendingOperations(uid:_formOwner,householdId:_formHousehold);
+        if(queued.any((op)=>op.payload['orderId']==widget.editOrderId||op.payload['idempotencyKey']==widget.editOrderId)){
+          throw StateError('Đơn có thao tác đang chờ đồng bộ. Kiểm tra hàng đợi trước khi sửa.');
+        }
+        if(_formOwner!=CloudSync.instance.currentUser?.uid||_formHousehold!=CloudSync.instance.householdId)throw StateError('Phiên đăng nhập đã thay đổi.');
+        await FamilyApi.editSale(widget.editOrderId!,payload,expectedRevision:editRevision,editId:operationKey);
+        if(mounted)Navigator.pop(context,true);
+        return;
+      }
       final synced = await CloudSync.instance
           .queueAndSync('createOrder', payload, id: operationKey);
       // Creating a sale only saves a pending order. Delivery is a distinct
@@ -344,6 +335,14 @@ class _BookkeepingState extends State<BookkeepingScreen> {
       if (mounted) Navigator.pop(context);
     } catch (e, stack) {
       debugPrint('FamilyApp save [$operationKey]: $e\n$stack');
+      if(editing){
+        if(mounted)await showDialog<void>(context:context,builder:(ctx)=>AlertDialog(
+          title:const Text('Chưa xác nhận lưu sửa'),
+          content:Text('$e\nHãy mở lại đơn để kiểm tra nội dung mới nhất nếu cần.'),
+          actions:[TextButton(onPressed:()=>Navigator.pop(ctx),child:const Text('Đóng'))],
+        ));
+        return;
+      }
       try {
         final found = await FamilyApi.collection('orders')
             .doc(operationKey)
@@ -366,7 +365,7 @@ class _BookkeepingState extends State<BookkeepingScreen> {
       } catch (_) {
         // Preserve the original error when local storage cannot be read.
       }
-      var detail = 'v0.1.16 · $e';
+      var detail = 'v0.1.18 · $e';
       if (detail.contains('not-found') || detail.contains('NOT_FOUND')) {
         detail =
             'Không tìm thấy dữ liệu cần thiết. Kiểm tra lại danh mục và khách hàng/nhà cung cấp.';
@@ -391,22 +390,12 @@ class _BookkeepingState extends State<BookkeepingScreen> {
   }
 
   Future<void> _chooseSaleCustomer(List<_MasterRecord> docs) async {
-    final ranked = [...docs]..sort((a, b) {
-        final count = (_customerPurchases[b.id] ?? 0)
-            .compareTo(_customerPurchases[a.id] ?? 0);
-        if (count != 0) return count;
-        final recent = (_customerLastSale[b.id] ?? 0)
-            .compareTo(_customerLastSale[a.id] ?? 0);
-        return recent != 0
-            ? recent
-            : '${a.data['name'] ?? ''}'.compareTo('${b.data['name'] ?? ''}');
-      });
     final choice = await showModalBottomSheet<_CustomerChoice>(
       context: context,
       isScrollControlled: true,
       showDragHandle: true,
       builder: (_) =>
-          _OrderCustomerPicker(customers: ranked, counts: _customerPurchases),
+          _OrderCustomerPicker(customers: docs, counts: _history.partyCounts('sale'), recent: _history.partyRecent('sale')),
     );
     if (!mounted || choice == null) return;
     if (choice.id != null) {
@@ -416,8 +405,9 @@ class _BookkeepingState extends State<BookkeepingScreen> {
       });
       return;
     }
-    final nameController = TextEditingController(text: choice.query);
-    final phoneController = TextEditingController();
+    final phoneQuery = CustomerSearch.isPhoneQuery(choice.query);
+    final nameController = TextEditingController(text: phoneQuery ? '' : choice.query);
+    final phoneController = TextEditingController(text: phoneQuery ? choice.query : '');
     final result = await showDialog<Map<String, String>>(
       context: context,
       builder: (dialogContext) => AlertDialog(
@@ -485,7 +475,7 @@ class _BookkeepingState extends State<BookkeepingScreen> {
       context: context,
       isScrollControlled: true,
       showDragHandle: true,
-      builder: (_) => _ProductPicker(products: docs, kind: kind),
+      builder: (_) => _ProductPicker(products: docs, kind: kind, counts: _history.productCounts(kind), recent: _history.productRecent(kind), preferred: _history.partnerProducts(kind, partyId), stock: _stockQuantities, stockFromCache: _stockFromCache),
     );
     if (selected == null || !mounted || !lines.contains(line)) return;
     final data = selected.data;
@@ -612,10 +602,11 @@ class _BookkeepingState extends State<BookkeepingScreen> {
     final paymentInvalid =
         remaining < 0 || (discountAmount > goodsTotal);
     return Scaffold(
-        appBar: AppBar(title: Text(kind == 'purchase' ? 'Nhập hàng' : 'Bán hàng')),
+        appBar: AppBar(title: Text(editing?'Sửa đơn chưa giao':kind == 'purchase' ? 'Nhập hàng' : 'Bán hàng')),
         body: SafeArea(top: false, bottom: false, child: Center(child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 752),
           child: AbsorbPointer(absorbing: busy, child: ListView(padding: const EdgeInsets.all(16), children: [
+          if(editing)const Card(child:ListTile(leading:Icon(Icons.edit_note),title:Text('Đơn chưa giao'),subtitle:Text('Lưu thay đổi không xác nhận giao, không ghi kho hay công nợ. Cần kết nối mạng.'))),
           StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
               stream: kind == 'sale' ? _customersStream : _suppliersStream,
               builder: (ctx, s) {
@@ -656,7 +647,7 @@ class _BookkeepingState extends State<BookkeepingScreen> {
                     icon:const Icon(Icons.storefront_outlined),
                     label:Text(selected.isEmpty?'Tìm nhà cung cấp':'${selected.first.data['name']}',overflow:TextOverflow.ellipsis),
                     onPressed:() async {
-                      final id=await chooseCustomer(context,[for(final d in docs){'id':d.id,'name':'${d.data['name']??d.id}','phone':'${d.data['phone']??''}'}],title:'Chọn nhà cung cấp');
+                      final id=await chooseCustomer(context,[for(final d in docs){'id':d.id,'name':'${d.data['name']??d.id}','phone':'${d.data['phone']??''}'}],title:'Chọn nhà cung cấp',counts:_history.partyCounts('purchase'),recent:_history.partyRecent('purchase'));
                       if(id!=null&&mounted)setState(()=>partyId=id);
                     },
                   )),
@@ -950,7 +941,7 @@ class _BookkeepingState extends State<BookkeepingScreen> {
               FilledButton.icon(
                 onPressed: busy || paymentInvalid || _draftError() != null ? null : save,
                 icon: busy ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2)) : const Icon(Icons.check),
-                label: Text(busy ? 'Đang lưu…' : kind == 'purchase' ? 'Lưu phiếu nhập' : 'Lưu đơn hàng'),
+                label: Text(busy ? 'Đang lưu…' : editing?'Lưu thay đổi':kind == 'purchase' ? 'Lưu phiếu nhập' : 'Lưu đơn hàng'),
               ),
             ]),
           ))),
@@ -1012,23 +1003,21 @@ class _CustomerChoice {
 
 class _OrderCustomerPicker extends StatefulWidget {
   final List<_MasterRecord> customers;
-  final Map<String, int> counts;
-  const _OrderCustomerPicker({required this.customers, required this.counts});
+  final Map<String, int> counts, recent;
+  const _OrderCustomerPicker({required this.customers, required this.counts, required this.recent});
   @override
   State<_OrderCustomerPicker> createState() => _OrderCustomerPickerState();
 }
 
 class _OrderCustomerPickerState extends State<_OrderCustomerPicker> {
   String query = '';
+  final controller = TextEditingController();
+  @override void dispose(){controller.dispose();super.dispose();}
   @override
   Widget build(BuildContext context) {
-    final matches = widget.customers
-        .where((d) => CustomerSearch.matches(
-              '${d.data['name'] ?? ''}',
-              '${d.data['phone'] ?? ''}',
-              query,
-            ))
-        .toList();
+    final matches = CustomerSearch.ordered(widget.customers, query,
+        name:(d)=>'${d.data['name']??''}',phone:(d)=>'${d.data['phone']??''}',
+        count:(d)=>widget.counts[d.id]??0,recent:(d)=>widget.recent[d.id]??0);
     return SafeArea(
         child: Padding(
       padding: EdgeInsets.fromLTRB(
@@ -1036,44 +1025,39 @@ class _OrderCustomerPickerState extends State<_OrderCustomerPicker> {
       child: SizedBox(
           height: (MediaQuery.sizeOf(context).height-MediaQuery.viewInsetsOf(context).bottom).clamp(0.0,double.infinity).toDouble()*.72,
           child: Column(children: [
-            Text('Chọn khách đã mua',
+            Text('Chọn khách hàng',
                 style: Theme.of(context).textTheme.titleLarge),
             const SizedBox(height: 12),
             TextField(
-                autofocus: true,
+                controller: controller,
                 onChanged: (v) => setState(() => query = v),
-                decoration: const InputDecoration(
-                    prefixIcon: Icon(Icons.search),
-                    hintText: 'Tìm gần đúng theo tên hoặc điện thoại')),
+                decoration: InputDecoration(
+                    prefixIcon: const Icon(Icons.search),
+                    suffixIcon: query.isEmpty?null:IconButton(tooltip:'Xóa tìm kiếm',icon:const Icon(Icons.clear),onPressed:(){controller.clear();setState(()=>query='');}),
+                    hintText: 'Tên, tên không dấu hoặc SĐT')),
             const SizedBox(height: 8),
+            Align(alignment:Alignment.centerLeft,child:Text(query.trim().isEmpty?'Gợi ý: khách thường mua, gần đây':'Kết quả: ${matches.length}',style:Theme.of(context).textTheme.bodySmall)),
             Expanded(
-                child: ListView(children: [
-              for (final customer in matches)
-                ListTile(
-                  leading:
-                      const CircleAvatar(child: Icon(Icons.person_outline)),
-                  title: Text('${customer.data['name'] ?? ''}'),
-                  subtitle: Text(
-                      '${customer.data['phone'] ?? 'Chưa có số điện thoại'}  ·  ${widget.counts[customer.id] ?? 0} lần mua'),
-                  onTap: () => Navigator.pop(
-                      context, _CustomerChoice.existing(customer.id)),
-                ),
-              if (query.trim().isNotEmpty)
-                ListTile(
-                  leading:
-                      const CircleAvatar(child: Icon(Icons.person_add_alt_1)),
-                  title: Text('Thêm khách mới “${query.trim()}”'),
-                  subtitle:
-                      const Text('Thông tin khách sẽ được lưu cùng phiếu bán'),
-                  onTap: () => Navigator.pop(
-                      context, _CustomerChoice.newCustomer(query.trim())),
-                ),
-              if (matches.isEmpty && query.trim().isEmpty)
-                const Padding(
-                    padding: EdgeInsets.all(20),
-                    child: Text(
-                        'Chưa có khách hàng. Nhập tên bên trên để thêm khách mới.')),
-            ])),
+              child: ListView.builder(itemCount:matches.length+1,itemBuilder:(context,index){
+                if(index==matches.length) return ListTile(
+                  leading: const CircleAvatar(child:Icon(Icons.person_add_alt_1)),
+                  title:Text(query.trim().isEmpty?'Thêm khách mới':'Thêm khách mới “${query.trim()}”'),
+                  subtitle:const Text('Thông tin khách sẽ được lưu cùng phiếu bán'),
+                  onTap:()=>Navigator.pop(context,_CustomerChoice.newCustomer(query.trim())),
+                );
+                final customer=matches[index];
+                return ListTile(
+                  leading:const CircleAvatar(child:Icon(Icons.person_outline)),
+                  title:Text('${customer.data['name']??''}'),
+                  subtitle:Text([
+                    '${customer.data['phone']??''}'.trim().isEmpty?'Chưa có số điện thoại':'${customer.data['phone']}',
+                    if((widget.counts[customer.id]??0)>0) '${widget.counts[customer.id]} lần mua',
+                  ].join(' · ')),
+                  trailing:const Icon(Icons.chevron_right),
+                  onTap:()=>Navigator.pop(context,_CustomerChoice.existing(customer.id)),
+                );
+              }),
+            ),
           ])),
     ));
   }
@@ -1082,21 +1066,23 @@ class _OrderCustomerPickerState extends State<_OrderCustomerPicker> {
 class _ProductPicker extends StatefulWidget {
   final List<_MasterRecord> products;
   final String kind;
-  const _ProductPicker({required this.products, required this.kind});
+  final Map<String,int> counts, recent, preferred, stock;
+  final bool stockFromCache;
+  const _ProductPicker({required this.products, required this.kind, required this.counts, required this.recent, required this.preferred, required this.stock, required this.stockFromCache});
   @override
   State<_ProductPicker> createState() => _ProductPickerState();
 }
 
 class _ProductPickerState extends State<_ProductPicker> {
   String query = '';
+  final controller = TextEditingController();
+  @override void dispose(){controller.dispose();super.dispose();}
   @override
   Widget build(BuildContext context) {
-    final matches = widget.products
-        .where(
-            (d) => CustomerSearch.matches('${d.data['name'] ?? ''}', '', query))
-        .toList()
-      ..sort((a, b) =>
-          '${a.data['name'] ?? ''}'.compareTo('${b.data['name'] ?? ''}'));
+    final matches = CustomerSearch.ordered(widget.products, query,
+        name:(d)=>'${d.data['name']??''}',extra:(d)=>'${d.data['category']??''}',
+        preferred:(d)=>widget.preferred[d.id]??0,
+        count:(d)=>widget.counts[d.id]??0,recent:(d)=>widget.recent[d.id]??0);
     return SafeArea(
         child: Padding(
       padding: EdgeInsets.fromLTRB(
@@ -1107,12 +1093,14 @@ class _ProductPickerState extends State<_ProductPicker> {
             Text('Tìm hải sản', style: Theme.of(context).textTheme.titleLarge),
             const SizedBox(height: 12),
             TextField(
-                autofocus: true,
+                controller: controller,
                 onChanged: (v) => setState(() => query = v),
-                decoration: const InputDecoration(
-                    prefixIcon: Icon(Icons.search),
-                    hintText: 'Gõ một phần tên hải sản')),
+                decoration: InputDecoration(
+                    prefixIcon: const Icon(Icons.search),
+                    suffixIcon: query.isEmpty?null:IconButton(tooltip:'Xóa tìm kiếm',icon:const Icon(Icons.clear),onPressed:(){controller.clear();setState(()=>query='');}),
+                    hintText: 'Tên hoặc nhóm hải sản')),
             const SizedBox(height: 8),
+            Align(alignment:Alignment.centerLeft,child:Text(query.trim().isEmpty?'Gợi ý: mặt hàng thường giao dịch':'Kết quả: ${matches.length}',style:Theme.of(context).textTheme.bodySmall)),
             Expanded(
                 child: matches.isEmpty
                     ? const Center(child: Text('Không tìm thấy mặt hàng.'))
@@ -1131,9 +1119,17 @@ class _ProductPickerState extends State<_ProductPicker> {
                               margin: const EdgeInsets.symmetric(vertical: 4),
                               child: ListTile(
                                 title: Text('${data['name'] ?? ''}'),
-                                subtitle: Text(widget.kind == 'purchase'
+                                subtitle: Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
+                                  Text(widget.kind == 'purchase'
                                     ? '$unit  ·  Giá nhập gần nhất: ${NumberFormat('#,##0', 'vi_VN').format(buy)} đ  ·  Giá bán lẻ: ${NumberFormat('#,##0', 'vi_VN').format(retail)} đ'
                                     : '$unit  ·  Bán lẻ: ${NumberFormat('#,##0', 'vi_VN').format(retail)} đ  ·  Bán sỉ: ${NumberFormat('#,##0', 'vi_VN').format(wholesale)} đ'),
+                                  if (widget.kind == 'sale') Text('${widget.stockFromCache?'Tồn gần nhất':'Tồn kho'}: ${stockQuantity(widget.stock[doc.id]??0)} $unit', style:TextStyle(color:Theme.of(context).colorScheme.primary,fontWeight:FontWeight.w600)),
+                                  if ((widget.counts[doc.id]??0)>0) Text([
+                                    if ((widget.preferred[doc.id]??0)>0) 'Đối tác quen',
+                                    '${widget.counts[doc.id]} lần ${widget.kind=='sale'?'bán':'nhập'}',
+                                  ].join(' · ')),
+                                ]),
+                                trailing: const Icon(Icons.chevron_right),
                                 onTap: () => Navigator.pop(context, doc),
                               ));
                         },

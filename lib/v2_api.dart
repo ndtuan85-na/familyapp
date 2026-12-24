@@ -469,7 +469,99 @@ class FamilyApi {
     });
   }
 
-  static Future<Map<String, dynamic>> confirmOrder(String orderId) async {
+  /// Read fresh server data before opening the editor; local cache is not authoritative.
+  static Future<Map<String,dynamic>> saleForEdit(String orderId) async {
+    final actor=uid, hid=household;
+    final root=db.collection('households').doc(hid);
+    final order=(await root.collection('orders').doc(orderId).get(const GetOptions(source:Source.server))).data();
+    if(order==null||order['kind']!='sale'||order['status']!='pending')throw StateError('Chỉ sửa đơn bán chưa giao.');
+    final posted=await root.collection('documents').doc('${orderId}_posted').get(const GetOptions(source:Source.server));
+    if(posted.exists)throw StateError('Đơn đã ghi sổ, không thể sửa.');
+    final products=<String,Map<String,dynamic>>{};
+    for(final line in (order['lines'] as List).cast<Map>()){
+      final id=line['productId'] as String;
+      if(!products.containsKey(id)){
+        final snap=await root.collection('products').doc(id).get(const GetOptions(source:Source.server));
+        if(snap.exists)products[id]=snap.data()!;
+      }
+    }
+    if(CloudSync.instance.currentUser?.uid!=actor||CloudSync.instance.householdId!=hid)throw StateError('Phiên đăng nhập đã thay đổi.');
+    return {'order':order,'products':products};
+  }
+
+  /// A pending sale has not posted stock or debt. Edit only its order document
+  /// (plus audit and optional new customer) in an online, revision-checked transaction.
+  static Future<void> editSale(String orderId, Map<String,dynamic> payload, {required int expectedRevision, required String editId}) async {
+    final actor=uid,hid=household;
+    void checkSession(){if(CloudSync.instance.currentUser?.uid!=actor||CloudSync.instance.householdId!=hid)throw StateError('Phiên đăng nhập đã thay đổi.');}
+    if(!RegExp(r'^[A-Za-z0-9_-]{8,40}$').hasMatch(editId))throw StateError('Mã sửa không hợp lệ.');
+    final root=db.collection('households').doc(hid);
+    final ref=root.collection('orders').doc(orderId);
+    final audit=root.collection('documents').doc('${orderId}_saleedit_$editId');
+    final posted=root.collection('documents').doc('${orderId}_posted');
+    final lines=_normalizeLines(payload['lines'])['lines'] as List<Map<String,dynamic>>;
+    final gross=orderGross(lines.map((l)=>l['total'] as int));
+    final discount=_int(payload['discountVnd']??0,'Giảm giá'),paid=_int(payload['paidVnd']??0,'Tiền đã thu');
+    if(discount>gross||paid>gross-discount)throw StateError('Tiền thu hoặc giảm giá vượt tổng tiền.');
+    final at=DateTime.tryParse('${payload['scheduledAt']}');
+    if(at==null)throw StateError('Ngày hẹn giao không hợp lệ.');
+    final note='${payload['deliveryNote']??''}'.trim();
+    if(note.length>500)throw StateError('Ghi chú tối đa 500 ký tự.');
+    final newParty=payload['newCounterparty'] is Map?Map<String,dynamic>.from(payload['newCounterparty'] as Map):null;
+    final existingId='${payload['counterpartyId']??''}'.trim();
+    final partyId=existingId.isNotEmpty?_text(existingId,'Khách hàng',max:100):_text(payload['newCounterpartyId'],'Mã khách mới',max:100);
+    final partyRef=root.collection('customers').doc(partyId);
+    final newName=newParty==null?'':_text(newParty['name'],'Tên khách hàng',max:120);
+    final phone='${newParty?['phone']??''}'.trim();
+    if(phone.length>240)throw StateError('Số điện thoại quá dài.');
+    final requestKey=jsonEncode({'revision':expectedRevision,'party':partyId,'name':newName,'phone':phone,'lines':lines,'paid':paid,'discount':discount,'at':at.toUtc().toIso8601String(),'note':note});
+    await db.runTransaction<void>((tx) async {
+      checkSession();
+      final prior=await tx.get(audit);
+      if(prior.exists){
+        if(prior.data()?['requestKey']==requestKey&&prior.data()?['createdBy']==actor)return;
+        throw StateError('Lần sửa này đã được lưu. Hãy mở lại đơn.');
+      }
+      final order=(await tx.get(ref)).data();
+      if(order==null||order['kind']!='sale'||order['status']!='pending')throw StateError('Đơn đã giao, đã hủy hoặc không còn tồn tại.');
+      if(_int(order['revision']??0,'Phiên bản đơn')!=expectedRevision)throw StateError('Đơn đã được người khác sửa. Hãy thoát và mở lại.');
+      if((await tx.get(posted)).exists)throw StateError('Đơn đã ghi sổ, không thể sửa.');
+      final party=(await tx.get(partyRef)).data();
+      if(party==null&&(existingId.isNotEmpty||newParty==null))throw StateError('Không tìm thấy khách hàng.');
+      if(party!=null&&existingId.isEmpty)throw StateError('Mã khách mới đã được sử dụng. Mở lại đơn.');
+      final products=<String,Map<String,dynamic>>{};
+      final available=<String,int>{};
+      for(final l in lines){
+        final id=l['productId'] as String;
+        if(!products.containsKey(id)){
+          products[id]=(await tx.get(root.collection('products').doc(id))).data()??(throw StateError('Không tìm thấy mặt hàng $id'));
+          final stock=(await tx.get(root.collection('stock').doc(id))).data();
+          available[id]=_int(stock?['qtyMilli']??0,'Tồn kho');
+        }
+        _validateProductLine(l,products[id]!);
+      }
+      final demand=saleDemandByProduct(lines);
+      requireSaleStock(demand,available,name:(id)=>'${products[id]!['name']??id}',unit:(id)=>'${products[id]!['baseUnit']??''}');
+      final cooked=lines.map((l)=>{...l,'productName':products[l['productId']]!['name']}).toList();
+      checkSession();
+      if(party==null)tx.set(partyRef,{'name':newName,'phone':phone,'address':'','createdAt':FieldValue.serverTimestamp(),'createdBy':actor});
+      tx.update(ref,{'counterpartyId':partyId,'counterpartyName':party?['name']??newName,
+        'counterpartyPhone':party?['phone']??phone,'counterpartyAddress':party?['address']??'',
+        'lines':cooked,'grossVnd':gross,'discountVnd':discount,'paidVnd':paid,'scheduledAt':Timestamp.fromDate(at.toUtc()),
+        'deliveryNote':note,'reminderSent':false,'overdueSent':false,'revision':expectedRevision+1,
+        'editedBy':actor,'editedAt':FieldValue.serverTimestamp()});
+      tx.set(audit,{'kind':'saleEditAudit','status':'audit','relatedId':orderId,'revision':expectedRevision+1,
+        'beforeOrder':order,'requestKey':requestKey,'createdBy':actor,'createdAt':FieldValue.serverTimestamp()});
+    });
+  }
+
+  static void _checkSaleActionRevision(Map<String,dynamic> order,int? expectedRevision){
+    if(order['kind']=='sale'&&_int(order['revision']??0,'Phiên bản đơn')!=(expectedRevision??0)){
+      throw StateError('SALE_REVISION_CONFLICT: Đơn đã thay đổi. Bỏ thao tác cũ, mở lại đơn và xác nhận theo nội dung mới.');
+    }
+  }
+
+  static Future<Map<String, dynamic>> confirmOrder(String orderId, {int? expectedRevision}) async {
     final actor = uid;
     final hid = household;
     DocumentReference<Map<String, dynamic>> scopedDoc(String collectionName, String docId) =>
@@ -490,6 +582,7 @@ class FamilyApi {
         return {'id': orderId, 'alreadyConfirmed': true};
       if (o['status'] != 'pending')
         throw StateError('Phiếu đã hủy hoặc không còn chờ xác nhận.');
+      _checkSaleActionRevision(o,expectedRevision);
       final lines = (o['lines'] as List)
           .map((e) => Map<String, dynamic>.from(e as Map))
           .toList();
@@ -646,7 +739,7 @@ class FamilyApi {
     });
   }
 
-  static Future<Map<String, dynamic>> cancelOrder(String id) async {
+  static Future<Map<String, dynamic>> cancelOrder(String id, {int? expectedRevision}) async {
     final actor = uid;
     final hid = household;
     DocumentReference<Map<String, dynamic>> scopedDoc(String collectionName, String docId) =>
@@ -667,6 +760,7 @@ class FamilyApi {
       }
       if (!s.exists || s.data()?['status'] != 'pending')
         throw StateError('Chỉ hủy được phiếu đang chờ.');
+      _checkSaleActionRevision(s.data()!,expectedRevision);
       checkSession();
       tx.update(ref, {
         'status': 'cancelled',

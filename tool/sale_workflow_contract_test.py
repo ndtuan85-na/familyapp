@@ -123,6 +123,32 @@ class SaleWorkflowContract(unittest.TestCase):
         self.assertIn("SALE_STOCK_LIMIT:", recovery)
         self.assertLess(recovery.index("Source.server"),recovery.index("completeOperation"))
 
+    def test_edit_pending_sale_preserves_accounting(self):
+        edit=API.split("static Future<void> editSale",1)[1].split("static void _checkSaleActionRevision",1)[0]
+        self.assertIn("order['status']!='pending'",edit)
+        self.assertIn("!=expectedRevision",edit)
+        self.assertIn("tx.get(posted)",edit)
+        self.assertIn("saleDemandByProduct(lines)",edit)
+        self.assertLess(edit.index("requireSaleStock"),edit.index("tx.update(ref"))
+        self.assertIn("'beforeOrder':order",edit)
+        self.assertNotIn("tx.set(root.collection('stock')",edit)
+        self.assertNotIn("collection('balances')",edit)
+        self.assertIn("FamilyApi.editSale",CREATE)
+        self.assertIn("if(editing)",CREATE)
+        self.assertIn("FamilyApi.saleForEdit",DELIVERY)
+        self.assertIn("enabled&&!orderCached?()=>_edit(row):null",DELIVERY)
+
+    def test_stale_action_revision_recovery(self):
+        cloud=(ROOT/"lib/cloud_sync.dart").read_text()
+        pending=(ROOT/"lib/pending_sync_screen.dart").read_text()
+        self.assertIn("_checkSaleActionRevision(o,expectedRevision)",API)
+        self.assertIn("_checkSaleActionRevision(s.data()!,expectedRevision)",API)
+        self.assertIn("expectedRevision:(row.data['revision']",DELIVERY)
+        self.assertIn("SALE_REVISION_CONFLICT:",API)
+        self.assertIn("discardSaleRevisionConflict",cloud)
+        self.assertIn("discardSaleRevisionConflict",pending)
+        self.assertIn("Source.server",cloud.split("Future<void> discardSaleRevisionConflict",1)[1].split("Future<void> discardStockRejectedOperation",1)[0])
+
     def test_existing_status_contract(self):
         self.assertIn("'status': 'pending'", API)
         self.assertIn("'status': 'confirmed'", API)

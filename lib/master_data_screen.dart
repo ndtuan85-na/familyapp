@@ -289,7 +289,7 @@ class _MasterDataScreenState extends State<MasterDataScreen> {
             final query=search.text.trim();
             final docs=snapshot.data!.docs.where((doc){
               final row=doc.data();
-              return tab==0?CustomerSearch.fold('${row['name']??''} ${row['category']??''}').contains(CustomerSearch.fold(query))
+              return tab==0?CustomerSearch.matches('${row['name']??''}','',query,extra:'${row['category']??''}')
                 :CustomerSearch.matches('${row['name']??''}','${row['phone']??''}',query);
             }).toList()..sort((a,b)=>CustomerSearch.fold('${a.data()['name']??''}').compareTo(CustomerSearch.fold('${b.data()['name']??''}')));
             if(docs.isEmpty)return Center(child:Text(query.isNotEmpty?'Không tìm thấy kết quả.':tab==0?'Chưa có hải sản. Bấm “Nạp danh mục”.':'Chưa có đối tác. Bấm nút thêm để tạo.'));

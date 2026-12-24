@@ -79,7 +79,7 @@ class _PhoneContactsState extends State<PhoneContactsScreen>{
   }
   @override
   Widget build(BuildContext context){
-    final visible=rows.where((r)=>CustomerSearch.matches(r['name']??'',r['phone']??'',query)).toList()..sort((a,b)=>CustomerSearch.fold(a['name']??'').compareTo(CustomerSearch.fold(b['name']??'')));
+    final visible=CustomerSearch.ordered(rows,query,name:(r)=>r['name']??'',phone:(r)=>r['phone']??'');
     return Scaffold(appBar:AppBar(title:const Text('Chọn từ danh bạ')),body:SafeArea(child:ListView.builder(itemCount:visible.length+1,itemBuilder:(context,index){
       if(index>0){final row=visible[index-1];return ListTile(leading:const Icon(Icons.person_outline),title:Text(row['name']??''),subtitle:Text(row['phone']??''),onTap:()=>_use(row));}
       return 

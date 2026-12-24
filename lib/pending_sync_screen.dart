@@ -74,17 +74,19 @@ class _PendingSyncScreenState extends State<PendingSyncScreen> {
       (op.lastError??'').contains('SALE_STOCK_LIMIT:')&&
       ((op.type=='createOrder'&&op.payload['kind']=='sale')||op.type=='confirmOrder');
 
+  bool _revisionRejected(PendingOperation op)=>['confirmOrder','cancelOrder'].contains(op.type)&&(op.lastError??'').contains('SALE_REVISION_CONFLICT:');
+
   bool _settlementRejected(PendingOperation op)=>op.type=='settlement'&&(op.lastError??'').contains('SETTLEMENT_LIMIT:');
 
   Future<void> _discard(PendingOperation op) async {
     final ok=await showDialog<bool>(context:context,builder:(ctx)=>AlertDialog(
       title:const Text('Bỏ thao tác bị từ chối?'),
-      content:Text(_settlementRejected(op)?'Chỉ bỏ yêu cầu thu/trả chưa được ghi trên máy chủ nếu nhập nhầm hoặc đã đối soát và ghi nhận đúng ở phiếu khác. Nếu tiền thật đã trả/thu nhưng chưa ghi nhận, hãy giữ lại để xử lý.':op.type=='confirmOrder'?'Chỉ bỏ yêu cầu xác nhận giao hàng chờ gửi; đơn vẫn còn trên máy chủ.':'Chỉ bỏ phiếu bán chưa được máy chủ nhận vì vượt tồn. Sau đó tạo lại với số lượng đúng.'),
+      content:Text(_revisionRejected(op)?'Đơn đã được sửa sau khi lưu thao tác này. Bỏ yêu cầu cũ, mở đơn và kiểm tra nội dung mới trước khi xác nhận hoặc hủy. Không xóa đơn trên máy chủ.':_settlementRejected(op)?'Chỉ bỏ yêu cầu thu/trả chưa được ghi trên máy chủ nếu nhập nhầm hoặc đã đối soát và ghi nhận đúng ở phiếu khác. Nếu tiền thật đã trả/thu nhưng chưa ghi nhận, hãy giữ lại để xử lý.':op.type=='confirmOrder'?'Chỉ bỏ yêu cầu xác nhận giao hàng chờ gửi; đơn vẫn còn trên máy chủ.':'Chỉ bỏ phiếu bán chưa được máy chủ nhận vì vượt tồn. Sau đó tạo lại với số lượng đúng.'),
       actions:[TextButton(onPressed:()=>Navigator.pop(ctx,false),child:const Text('Giữ lại')),FilledButton(onPressed:()=>Navigator.pop(ctx,true),child:const Text('Bỏ thao tác'))],
     ));
     if(ok!=true||!mounted)return;
     setState(()=>retrying=true);
-    try{if(_settlementRejected(op)){await CloudSync.instance.discardSettlementRejectedOperation(op.id);}else{await CloudSync.instance.discardStockRejectedOperation(op.id);}}
+    try{if(_revisionRejected(op)){await CloudSync.instance.discardSaleRevisionConflict(op.id);}else if(_settlementRejected(op)){await CloudSync.instance.discardSettlementRejectedOperation(op.id);}else{await CloudSync.instance.discardStockRejectedOperation(op.id);}}
     catch(e){if(mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text('$e')));}
     finally{if(mounted)setState(()=>retrying=false);}
   }
@@ -168,7 +170,7 @@ class _PendingSyncScreenState extends State<PendingSyncScreen> {
                     subtitle: Text(
                         '${_summary(op)}\nĐã thử ${op.attempts} lần · lưu ${DateFormat('dd/MM/yyyy HH:mm').format(DateTime.parse(op.createdAt).toLocal())}${op.lastError == null ? '' : '\nLỗi gần nhất: ${op.lastError}'}'),
                     isThreeLine: true,
-                    trailing: (_stockRejected(op)||_settlementRejected(op))?TextButton(onPressed:retrying?null:()=>_discard(op),child:const Text('Bỏ thao tác')):null,
+                    trailing: (_stockRejected(op)||_settlementRejected(op)||_revisionRejected(op))?TextButton(onPressed:retrying?null:()=>_discard(op),child:const Text('Bỏ thao tác')):null,
                   )),
               ]);
             },

@@ -237,7 +237,7 @@ class CloudSync {
     }
   }
 
-  Future<bool> queueOrderAction(String type, String orderId) async {
+  Future<bool> queueOrderAction(String type, String orderId, {int? expectedRevision}) async {
     if (!['confirmOrder', 'cancelOrder'].contains(type)) {
       throw ArgumentError('Thao tác phiếu không hợp lệ.');
     }
@@ -264,7 +264,28 @@ class CloudSync {
       await sync();
       return !await Store.instance.hasPendingOperation(prior.id);
     }
-    return queueAndSync(type, {'orderId': orderId}, id: '${type}_$orderId');
+    return queueAndSync(type, {'orderId': orderId, if(expectedRevision!=null)'expectedRevision':expectedRevision}, id: '${type}_$orderId');
+  }
+
+  /// Remove only a definitively stale local delivery/cancellation intent,
+  /// after the server confirms that the order revision differs.
+  Future<void> discardSaleRevisionConflict(String operationId) async {
+    final user=_authUser,hid=householdId;
+    if(user==null||hid==null)throw StateError('Hãy đăng nhập.');
+    _enqueuing++;
+    try{
+      await _activeSync;
+      if(_authUser?.uid!=user.uid||householdId!=hid)throw StateError('Phiên đăng nhập đã thay đổi.');
+      final pending=await Store.instance.pendingOperations(uid:user.uid,householdId:hid);
+      final op=pending.firstWhere((p)=>p.id==operationId,orElse:()=>throw StateError('Thao tác không còn chờ đồng bộ.'));
+      if(!['confirmOrder','cancelOrder'].contains(op.type)||!(op.lastError??'').contains('SALE_REVISION_CONFLICT:'))throw StateError('Không phải thao tác cũ bị từ chối.');
+      final snap=await FirebaseFirestore.instance.collection('households').doc(hid).collection('orders').doc('${op.payload['orderId']}').get(const GetOptions(source:Source.server)).timeout(_writeTimeout);
+      final order=snap.data();
+      if(_authUser?.uid!=user.uid||householdId!=hid)throw StateError('Phiên đăng nhập đã thay đổi.');
+      if(order==null||order['kind']!='sale'||(order['revision']??0)==(op.payload['expectedRevision']??0))throw StateError('Chưa xác minh được phiên bản đơn đã thay đổi.');
+      await Store.instance.completeOperation(op.id);
+    }finally{_enqueuing--;}
+    await sync();
   }
 
   /// A definite stock rejection is not a posted receipt. Never discard a
@@ -373,11 +394,11 @@ class CloudSync {
               await FamilyApi.createOrder(payload).timeout(_writeTimeout);
               break;
             case 'confirmOrder':
-              await FamilyApi.confirmOrder('${payload['orderId']}')
+              await FamilyApi.confirmOrder('${payload['orderId']}',expectedRevision:(payload['expectedRevision'] as num?)?.toInt())
                   .timeout(_writeTimeout);
               break;
             case 'cancelOrder':
-              await FamilyApi.cancelOrder('${payload['orderId']}')
+              await FamilyApi.cancelOrder('${payload['orderId']}',expectedRevision:(payload['expectedRevision'] as num?)?.toInt())
                   .timeout(_writeTimeout);
               break;
             case 'createExpense':

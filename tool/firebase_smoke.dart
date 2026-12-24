@@ -88,7 +88,34 @@ Future<void> main() async {
     await sync.logout();
     await sync.login('smoke@example.test', 'test-only-password');
     check((await orders.doc('sale_smoke_001').get(const GetOptions(source: Source.server))).data()?['status']=='pending', 'First account sees partner pending sale');
-    check(await sync.queueOrderAction('confirmOrder','sale_smoke_001'), 'Confirm sale: ${sync.lastSyncError}');
+    // Edit another household member's pending order; nothing posts until delivery.
+    final editableSale=await FamilyApi.saleForEdit('sale_smoke_001');
+    check(editableSale['order']['status']=='pending','Fresh editable order');
+    final changedSale={...sale,'paidVnd':50000,'discountVnd':10000,'deliveryNote':'Revised test-only delivery','lines':[
+      {'productId':'p1','unit':'kg','quantityMilli':1500,'factorMilli':1000,'unitPrice':100000}
+    ]};
+    await FamilyApi.editSale('sale_smoke_001',changedSale,expectedRevision:0,editId:'edit_sale_smoke_001');
+    await FamilyApi.editSale('sale_smoke_001',changedSale,expectedRevision:0,editId:'edit_sale_smoke_001');
+    final updated=(await orders.doc('sale_smoke_001').get(const GetOptions(source:Source.server))).data()!;
+    check(updated['revision']==1&&updated['grossVnd']==150000&&updated['discountVnd']==10000&&updated['paidVnd']==50000&&updated['status']=='pending','Edited once, recalculated amounts');
+    check(updated['createdBy']==secondUid&&updated['editedBy']==firstUid,'Creator retained and editor recorded');
+    check((await stock.get()).data()?['qtyMilli']==5000&&!(await docs.doc('sale_smoke_001_posted').get()).exists,'Edit changes no stock or posted documents');
+    final afterEditBalance=await balance.doc('customer_c1').get();
+    check(!afterEditBalance.exists||afterEditBalance.data()?['balanceVnd']==0,'Edit changes no debt');
+    var staleEdit=false, staleConfirm=false, staleCancel=false, editStockRejected=false;
+    try{await FamilyApi.editSale('sale_smoke_001',sale,expectedRevision:0,editId:'stale_edit_smoke');}catch(_){staleEdit=true;}
+    try{await FamilyApi.confirmOrder('sale_smoke_001',expectedRevision:0);}catch(e){staleConfirm=e.toString().contains('SALE_REVISION_CONFLICT:');}
+    try{await FamilyApi.cancelOrder('sale_smoke_001',expectedRevision:0);}catch(e){staleCancel=e.toString().contains('SALE_REVISION_CONFLICT:');}
+    try{await FamilyApi.editSale('sale_smoke_001',{...sale,'lines':[
+      {'productId':'p1','unit':'kg','quantityMilli':3000,'factorMilli':1000,'unitPrice':100000},
+      {'productId':'p1','unit':'kg','quantityMilli':3000,'factorMilli':1000,'unitPrice':100000}
+    ]},expectedRevision:1,editId:'overstock_edit_smoke');}catch(e){editStockRejected=e.toString().contains('SALE_STOCK_LIMIT:');}
+    check(staleEdit&&staleConfirm&&staleCancel&&editStockRejected,'Stale actions and overstock edit blocked');
+    await FamilyApi.editSale('sale_smoke_001',sale,expectedRevision:1,editId:'edit_sale_smoke_002');
+    check(await sync.queueOrderAction('confirmOrder','sale_smoke_001',expectedRevision:2), 'Confirm edited sale: ${sync.lastSyncError}');
+    var deliveredEditDenied=false;
+    try{await FamilyApi.editSale('sale_smoke_001',changedSale,expectedRevision:2,editId:'delivered_edit_smoke');}catch(_){deliveredEditDenied=true;}
+    check(deliveredEditDenied,'Delivered order locked');
     await FamilyApi.confirmOrder('sale_smoke_001');
     check((await stock.get()).data()?['qtyMilli']==3000, 'Sale quantity once');
     check((await stock.get()).data()?['valueVnd']==240000, 'Sale remaining inventory value');
