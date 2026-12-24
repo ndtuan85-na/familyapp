@@ -9,23 +9,32 @@ class Store {
   Store._();
   static final instance = Store._();
   Database? _db;
+  Future<Database>? _opening;
   Future<Database> get db async {
     if (_db != null) return _db!;
-    final p = kIsWeb
-        ? 'seafood_family_v1.db'
-        : join(await getDatabasesPath(), 'seafood_family_v1.db');
-    _db = await openDatabase(p, version: 2, onCreate: (db, _) async {
-      await db.execute(
-          'CREATE TABLE entries(id TEXT PRIMARY KEY, kind TEXT NOT NULL, created_at TEXT NOT NULL, data TEXT NOT NULL)');
-      await db.execute(
-          'CREATE INDEX idx_entries_kind_date ON entries(kind, created_at)');
-      await db.execute(
-          'CREATE TABLE outbox(id TEXT PRIMARY KEY, queued_at TEXT NOT NULL)');
-      await _createSyncTables(db);
-    }, onUpgrade: (db, oldVersion, newVersion) async {
-      if (oldVersion < 2) await _createSyncTables(db);
-    });
-    return _db!;
+    return _opening ??= _open();
+  }
+
+  Future<Database> _open() async {
+    try {
+      final p = kIsWeb
+          ? 'seafood_family_v1.db'
+          : join(await getDatabasesPath(), 'seafood_family_v1.db');
+      _db = await openDatabase(p, version: 2, onCreate: (db, _) async {
+        await db.execute(
+            'CREATE TABLE entries(id TEXT PRIMARY KEY, kind TEXT NOT NULL, created_at TEXT NOT NULL, data TEXT NOT NULL)');
+        await db.execute(
+            'CREATE INDEX idx_entries_kind_date ON entries(kind, created_at)');
+        await db.execute(
+            'CREATE TABLE outbox(id TEXT PRIMARY KEY, queued_at TEXT NOT NULL)');
+        await _createSyncTables(db);
+      }, onUpgrade: (db, oldVersion, newVersion) async {
+        if (oldVersion < 2) await _createSyncTables(db);
+      });
+      return _db!;
+    } finally {
+      _opening = null;
+    }
   }
 
   final changes = StreamController<void>.broadcast();
@@ -153,7 +162,7 @@ class Store {
             },
             conflictAlgorithm: ConflictAlgorithm.replace);
       }
-      await batch.commit(noResult: true);
+      await batch.commit();
       return 1;
     });
     changes.add(null);

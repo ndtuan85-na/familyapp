@@ -14,10 +14,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Check out source
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Set up Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v5
         with:
           node-version: '22'
 
@@ -25,15 +25,18 @@ jobs:
         working-directory: functions
         run: node --test
 
+      - name: Test local SQLite schema
+        run: python3 tool/sqlite_contract_test.py
+
   build-android:
     name: Build Android APK
     runs-on: ubuntu-latest
     steps:
       - name: Check out source
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Set up Java
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: '17'
@@ -42,16 +45,21 @@ jobs:
         uses: subosito/flutter-action@v2
         with:
           channel: stable
+          flutter-version: "3.50.0"
           cache: true
 
       - name: Install Flutter packages
         run: flutter pub get
 
       - name: Build Android APK
-        run: flutter build apk --release
+        run: |
+          chmod +x android/gradlew
+          flutter --version
+          flutter doctor -v
+          flutter build apk --release
 
       - name: Save APK for download
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: seafood-family-android-apk
           path: build/app/outputs/flutter-apk/app-release.apk
@@ -63,12 +71,13 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Check out source
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Set up Flutter
         uses: subosito/flutter-action@v2
         with:
           channel: stable
+          flutter-version: "3.50.0"
           cache: true
 
       - name: Enable Flutter web platform
@@ -81,13 +90,16 @@ jobs:
         run: flutter test
 
       - name: Prepare SQLite Web assets
-        run: dart run sqflite_common_ffi_web:setup
+        run: |
+          dart run sqflite_common_ffi_web:setup
+          test -s web/sqlite3.wasm
+          test -s web/sqflite_sw.js
 
       - name: Build Web app
         run: flutter build web --release
 
       - name: Save Web bundle for download
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: seafood-family-web
           path: build/web/

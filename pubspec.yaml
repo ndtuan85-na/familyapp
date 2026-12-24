@@ -1,7 +1,7 @@
 name: seafood_family_app
 description: Quan ly kinh doanh hai san gia dinh
 publish_to: none
-version: 0.1.4+5
+version: 0.1.5+6
 environment:
   sdk: '>=3.4.0 <4.0.0'
 dependencies:

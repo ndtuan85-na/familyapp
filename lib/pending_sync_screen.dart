@@ -17,6 +17,7 @@ class _PendingSyncScreenState extends State<PendingSyncScreen> {
   Future<List<PendingOperation>> _allPending() async {
     final user = CloudSync.instance.currentUser;
     final householdId = CloudSync.instance.householdId;
+    if (user == null || householdId == null) return [];
     final current = await Store.instance.pendingOperations(
       uid: user?.uid,
       householdId: householdId,
@@ -78,7 +79,7 @@ class _PendingSyncScreenState extends State<PendingSyncScreen> {
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(
           content: Text(completed > 0
               ? 'Đã đồng bộ $completed thao tác.'
-              : 'Chưa đồng bộ được. Các phiếu vẫn được giữ trên thiết bị để thử lại.'),
+              : 'Chưa đồng bộ được. Các phiếu vẫn được giữ trên thiết bị để thử lại. ${CloudSync.instance.lastSyncError ?? ''}'),
         ));
     } finally {
       if (mounted) setState(() => retrying = false);
@@ -93,6 +94,9 @@ class _PendingSyncScreenState extends State<PendingSyncScreen> {
           builder: (context, _) => FutureBuilder<List<PendingOperation>>(
             future: _allPending(),
             builder: (context, snapshot) {
+              if (snapshot.hasError) {
+                return Center(child: Padding(padding: const EdgeInsets.all(16), child: Text('Không đọc được hàng đợi SQLite: ${snapshot.error}')));
+              }
               if (!snapshot.hasData)
                 return const Center(child: CircularProgressIndicator());
               final operations = snapshot.data!;

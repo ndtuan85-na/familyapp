@@ -23,6 +23,8 @@ class CloudSync {
       _cacheSubscriptions = [];
   Timer? _syncTimer;
   bool syncing = false;
+  int _enqueuing = 0;
+  Future<int>? _activeSync;
   String? lastSyncError;
   static const _writeTimeout = Duration(seconds: 10);
 
@@ -150,21 +152,30 @@ class CloudSync {
           .doc(hid)
           .collection(name)
           .snapshots()
-          .listen((snapshot) {
+          .listen((snapshot) async {
         if (snapshot.metadata.isFromCache && snapshot.docs.isEmpty) return;
         final rows = snapshot.docs
             .map((doc) => {
                   'id': doc.id,
                   for (final field in doc.data().entries)
-                    field.key: field.value is Timestamp
-                        ? (field.value as Timestamp).toDate().toIso8601String()
-                        : field.value,
+                    field.key: _cacheValue(field.value),
                 })
             .toList();
-        Store.instance.replaceCachedMaster(hid, name, rows);
+        try {
+          await Store.instance.replaceCachedMaster(hid, name, rows);
+        } catch (e) {
+          print("FamilyApp cache $name: $e");
+        }
       }, onError: (_) {});
       _cacheSubscriptions.add(subscription);
     }
+  }
+
+  dynamic _cacheValue(dynamic value) {
+    if (value is Timestamp) return value.toDate().toIso8601String();
+    if (value is List) return value.map(_cacheValue).toList();
+    if (value is Map) return value.map((key, item) => MapEntry(key.toString(), _cacheValue(item)));
+    return value;
   }
 
   Future<bool> queueAndSync(String type, Map<String, dynamic> payload,
@@ -175,13 +186,21 @@ class CloudSync {
       throw StateError(
           'Đăng nhập trực tuyến vào hộ gia đình ít nhất một lần trước khi lưu phiếu offline.');
     }
+    _enqueuing++;
     try {
+      // Let any current drain finish before checking/inserting a new intent.
+      await _activeSync;
+      if (_authUser?.uid != user.uid || householdId != hid) {
+        throw StateError('Phiên đăng nhập đã thay đổi.');
+      }
       await Store.instance.enqueueOperation(
         id: id, uid: user.uid, householdId: hid, type: type, payload: payload,
       );
     } catch (error, stack) {
       print('FamilyApp enqueue [$id]: $error\n$stack');
       throw StateError('SQLite enqueue: $error');
+    } finally {
+      _enqueuing--;
     }
     try {
       await sync();
@@ -223,6 +242,18 @@ class CloudSync {
   }
 
   Future<int> sync() async {
+    if (_activeSync != null) return _activeSync!;
+    if (_enqueuing > 0) return 0;
+    final run = _drain();
+    _activeSync = run;
+    try {
+      return await run;
+    } finally {
+      _activeSync = null;
+    }
+  }
+
+  Future<int> _drain() async {
     final user = _authUser;
     final hid = householdId;
     if (!ready || user == null || hid == null || syncing) return 0;
@@ -234,6 +265,7 @@ class CloudSync {
       // financial-operation queue and must not be stranded on this device.
       final legacy = await Store.instance.pending();
       for (final entry in legacy) {
+        if (_authUser?.uid != user.uid || householdId != hid) break;
         try {
           await FirebaseFirestore.instance
               .collection('households')
@@ -258,6 +290,7 @@ class CloudSync {
       final pending = await Store.instance
           .pendingOperations(uid: user.uid, householdId: hid);
       for (final operation in pending) {
+        if (_authUser?.uid != user.uid || householdId != hid) break;
         try {
           final payload = operation.payload;
           switch (operation.type) {
@@ -298,6 +331,10 @@ class CloudSync {
           break;
         }
       }
+      return completed;
+    } catch (error, stack) {
+      lastSyncError = "SQLite / hàng đợi: $error";
+      print("FamilyApp drain: $error\n$stack");
       return completed;
     } finally {
       syncing = false;

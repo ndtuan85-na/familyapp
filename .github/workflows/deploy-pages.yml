@@ -22,12 +22,13 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Check out source
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Set up Flutter
         uses: subosito/flutter-action@v2
         with:
           channel: stable
+          flutter-version: "3.50.0"
           cache: true
 
       - name: Enable Flutter web platform
@@ -37,7 +38,21 @@ jobs:
         run: flutter pub get
 
       - name: Prepare SQLite Web assets
-        run: dart run sqflite_common_ffi_web:setup
+        run: |
+          dart run sqflite_common_ffi_web:setup
+          test -s web/sqlite3.wasm
+          test -s web/sqflite_sw.js
+
+      - name: Run Flutter unit tests
+        run: flutter test
+
+      - name: Test SQLite in isolated Chromium before publishing
+        run: |
+          flutter build web --release --target tool/sqlite_smoke.dart --output build/sqlite-smoke
+          mkdir -p "$RUNNER_TEMP/familyapp-smoke"
+          npm install --prefix "$RUNNER_TEMP/familyapp-smoke" --no-save playwright@1.56.1
+          "$RUNNER_TEMP/familyapp-smoke/node_modules/.bin/playwright" install --with-deps chromium
+          SMOKE_PLAYWRIGHT="$RUNNER_TEMP/familyapp-smoke/node_modules/playwright" node tool/run_web_smoke.cjs
 
       - name: Build Web app
         run: flutter build web --release --base-href /familyapp/

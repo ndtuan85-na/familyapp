@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/services.dart';
 import 'cloud_sync.dart';
+import 'order_amount.dart';
 
 class FamilyApi {
   static String get household =>
@@ -16,7 +17,7 @@ class FamilyApi {
   static DocumentReference<Map<String, dynamic>> _doc(String name, String id) =>
       collection(name).doc(id);
   static int _int(dynamic v, String label, {int min = 0}) {
-    if (v is! num || !v.isFinite || v != v.round() || v < min)
+    if (v is! num || !v.isFinite || v != v.round() || v < min || v > 9007199254740991)
       throw StateError('$label không hợp lệ.');
     return v.toInt();
   }
@@ -36,10 +37,7 @@ class FamilyApi {
       final productId = _text(line['productId'], 'Mã hàng', max: 100);
       final q = _int(line['quantityMilli'], 'Số lượng', min: 1);
       final factor = _int(line['factorMilli'], 'Hệ số quy đổi', min: 1);
-      final numerator = q * factor;
-      if (numerator % 1000 != 0)
-        throw StateError('Số lượng quy đổi không chính xác.');
-      final base = numerator ~/ 1000;
+      final base = orderBaseMilli(q, factor);
       final unit = _text(line['unit'], 'Đơn vị', max: 30);
       final price = _int(line['unitPrice'], 'Đơn giá');
       final normalized = <String, dynamic>{
@@ -49,7 +47,7 @@ class FamilyApi {
         'baseMilli': base,
         'unit': unit,
         'unitPrice': price,
-        'total': (price * q / 1000).round()
+        'total': orderLineTotal(q, price)
       };
       if (line['salePriceVnd'] != null) {
         normalized['salePriceVnd'] =
@@ -79,16 +77,26 @@ class FamilyApi {
       _postLedger(payload);
   static Future<Map<String, dynamic>> createOrder(
       Map<String, dynamic> payload) async {
+    final actor = uid;
+    final hid = household;
+    DocumentReference<Map<String, dynamic>> scopedDoc(String collectionName, String docId) =>
+        db.collection('households').doc(hid).collection(collectionName).doc(docId);
+    void checkSession() {
+      if (CloudSync.instance.currentUser?.uid != actor || CloudSync.instance.householdId != hid) {
+        throw StateError('Phiên đăng nhập đã thay đổi; giữ phiếu để đồng bộ lại.');
+      }
+    }
+
     final id = _text(payload['idempotencyKey'], 'Mã phiếu', max: 100),
         kind = _text(payload['kind'], 'Loại phiếu', max: 20);
     if (!RegExp(r'^[A-Za-z0-9_-]{8,100}$').hasMatch(id) ||
         !['purchase', 'sale'].contains(kind))
       throw StateError('Mã hoặc loại phiếu không hợp lệ.');
     // A retry after a committed write must not depend on current master data.
-    final saved = await _doc('orders', id)
+    final saved = await scopedDoc('orders', id)
         .get(const GetOptions(source: Source.server));
     if (saved.exists) {
-      if (saved.data()?['createdBy'] != uid || saved.data()?['kind'] != kind) {
+      if (saved.data()?['createdBy'] != actor || saved.data()?['kind'] != kind) {
         throw StateError('Mã phiếu đã được sử dụng.');
       }
       return {'id': id, 'status': saved.data()?['status']};
@@ -102,7 +110,7 @@ class FamilyApi {
     late final String partyName;
     if (requestedPartyId.isNotEmpty) {
       partyId = _text(requestedPartyId, 'Khách hàng/nhà cung cấp', max: 100);
-      final party = await _doc(partyKind, partyId).get();
+      final party = await scopedDoc(partyKind, partyId).get();
       if (!party.exists) {
         throw StateError(
             'Không tìm thấy ${kind == 'purchase' ? 'nhà cung cấp' : 'khách hàng'}.');
@@ -119,34 +127,41 @@ class FamilyApi {
           ? 'Hãy chọn nhà cung cấp.'
           : 'Hãy chọn khách đã mua hoặc thêm khách mới.');
     }
-    final partyRef = _doc(partyKind, partyId);
+    final partyRef = scopedDoc(partyKind, partyId);
     final lines = _normalizeLines(payload['lines'])['lines']
         as List<Map<String, dynamic>>;
-    final products = <String, Map<String, dynamic>>{};
-    for (final l in lines) {
-      products[l['productId'] as String] ??=
-          await _productData(l['productId'] as String);
-      _validateProductLine(l, products[l['productId']]!);
-    }
     final at = DateTime.tryParse('${payload['scheduledAt']}');
     if (at == null) throw StateError('Ngày giờ dự kiến không hợp lệ.');
     final paid = _int(payload['paidVnd'] ?? 0, 'Tiền đã trả/thu'),
         fee = _int(payload['feeVnd'] ?? 0, 'Chi phí nhập'),
         discount = _int(payload['discountVnd'] ?? 0, 'Chiết khấu');
-    final gross = lines.fold<int>(0, (s, l) => s + (l['total'] as int));
-    if (kind == 'purchase' && paid > gross + fee)
+    final gross = orderGross(lines.map((l) => l['total'] as int));
+    if (kind == 'purchase' && gross <= 0) throw StateError('Tổng tiền hàng nhập phải lớn hơn 0.');
+    if (kind == 'purchase' && paid > orderGross([gross, fee]))
       throw StateError('Tiền trả vượt tổng tiền nhập.');
     if (kind == 'sale' && (discount > gross || paid > gross - discount))
       throw StateError('Tiền thu/chiết khấu vượt tổng tiền bán.');
-    final ref = _doc('orders', id);
+    final ref = scopedDoc('orders', id);
     return db.runTransaction((tx) async {
+      checkSession();
       final existing = await tx.get(ref);
       if (existing.exists) {
-        if (existing.data()?['createdBy'] != uid)
+        if (existing.data()?['createdBy'] != actor || existing.data()?['kind'] != kind)
           throw StateError('Mã phiếu đã được sử dụng.');
         return {'id': id, 'status': existing.data()?['status']};
       }
       final partySnap = await tx.get(partyRef);
+      final products = <String, Map<String, dynamic>>{};
+      for (final line in lines) {
+        final productId = line['productId'] as String;
+        if (!products.containsKey(productId)) {
+          final snap = await tx.get(scopedDoc('products', productId));
+          products[productId] = snap.data() ??
+              (throw StateError('Mặt hàng không tồn tại: $productId'));
+        }
+        _validateProductLine(line, products[productId]!);
+      }
+      checkSession();
       if (!partySnap.exists) {
         if (newParty == null || kind != 'sale') {
           throw StateError(
@@ -157,7 +172,7 @@ class FamilyApi {
           'phone': newParty['phone'],
           'address': '${newParty['address'] ?? ''}',
           'createdAt': FieldValue.serverTimestamp(),
-          'createdBy': uid,
+          'createdBy': actor,
         });
       }
       final savedPartyName = '${partySnap.data()?['name'] ?? partyName}';
@@ -178,10 +193,10 @@ class FamilyApi {
         'status': 'pending',
         'reminderSent': false,
         'overdueSent': false,
-        'createdBy': uid,
+        'createdBy': actor,
         'createdAt': FieldValue.serverTimestamp()
       });
-      final notice = _doc('notifications', '${id}_created');
+      final notice = scopedDoc('notifications', '${id}_created');
       tx.set(
           notice,
           _notice(
@@ -237,8 +252,19 @@ class FamilyApi {
   }
 
   static Future<Map<String, dynamic>> confirmOrder(String orderId) async {
-    final orderRef = _doc('orders', orderId);
+    final actor = uid;
+    final hid = household;
+    DocumentReference<Map<String, dynamic>> scopedDoc(String collectionName, String docId) =>
+        db.collection('households').doc(hid).collection(collectionName).doc(docId);
+    void checkSession() {
+      if (CloudSync.instance.currentUser?.uid != actor || CloudSync.instance.householdId != hid) {
+        throw StateError('Phiên đăng nhập đã thay đổi; giữ phiếu để đồng bộ lại.');
+      }
+    }
+
+    final orderRef = scopedDoc('orders', orderId);
     return db.runTransaction((tx) async {
+      checkSession();
       final orderSnap = await tx.get(orderRef);
       if (!orderSnap.exists) throw StateError('Không tìm thấy phiếu.');
       final o = orderSnap.data()!;
@@ -251,12 +277,12 @@ class FamilyApi {
           .toList();
       final productIds = lines.map((l) => '${l['productId']}').toSet().toList()
         ..sort();
-      final productRefs = productIds.map((id) => _doc('products', id)).toList();
-      final stockRefs = productIds.map((id) => _doc('stock', id)).toList();
-      final balanceRef = _doc('balances',
+      final productRefs = productIds.map((id) => scopedDoc('products', id)).toList();
+      final stockRefs = productIds.map((id) => scopedDoc('stock', id)).toList();
+      final balanceRef = scopedDoc('balances',
           '${o['kind'] == 'purchase' ? 'supplier' : 'customer'}_${o['counterpartyId']}');
-      final docRef = _doc('documents', '${orderId}_posted');
-      final noticeRef = _doc('notifications', '${orderId}_confirmed');
+      final docRef = scopedDoc('documents', '${orderId}_posted');
+      final noticeRef = scopedDoc('notifications', '${orderId}_confirmed');
       final productSnaps = await Future.wait(productRefs.map(tx.get));
       final stockSnaps = await Future.wait(stockRefs.map(tx.get));
       final balanceSnap = await tx.get(balanceRef);
@@ -335,7 +361,8 @@ class FamilyApi {
           _int(balanceSnap.data()?['balanceVnd'] ?? 0, 'Công nợ');
       final newBalance = oldBalance + due;
       if (newBalance < 0) throw StateError('Công nợ không hợp lệ.');
-      for (final id in productIds) tx.set(_doc('stock', id), stock[id]!);
+      checkSession();
+      for (final id in productIds) tx.set(scopedDoc('stock', id), stock[id]!);
       // A confirmed purchase establishes the current sale price and last buy cost.
       // Keep all transaction reads above this point to satisfy Firestore transactions.
       if (kind == 'purchase') {
@@ -353,7 +380,7 @@ class FamilyApi {
         }
         for (final entry in productUpdates.entries) {
           if (entry.value.isNotEmpty) {
-            tx.set(_doc('products', entry.key), entry.value,
+            tx.set(scopedDoc('products', entry.key), entry.value,
                 SetOptions(merge: true));
           }
         }
@@ -376,7 +403,7 @@ class FamilyApi {
         'stockVersions': {
           for (final id in productIds) id: stock[id]!['version']
         },
-        'createdBy': uid,
+        'createdBy': actor,
         'createdAt': FieldValue.serverTimestamp(),
         'summary': {
           'grossVnd': gross,
@@ -388,7 +415,7 @@ class FamilyApi {
       });
       tx.update(orderRef, {
         'status': 'confirmed',
-        'confirmedBy': uid,
+        'confirmedBy': actor,
         'confirmedAt': FieldValue.serverTimestamp(),
         'documentId': docRef.id
       });
@@ -406,18 +433,30 @@ class FamilyApi {
   }
 
   static Future<Map<String, dynamic>> cancelOrder(String id) async {
-    final ref = _doc('orders', id),
-        notice = _doc('notifications', '${id}_cancelled');
+    final actor = uid;
+    final hid = household;
+    DocumentReference<Map<String, dynamic>> scopedDoc(String collectionName, String docId) =>
+        db.collection('households').doc(hid).collection(collectionName).doc(docId);
+    void checkSession() {
+      if (CloudSync.instance.currentUser?.uid != actor || CloudSync.instance.householdId != hid) {
+        throw StateError('Phiên đăng nhập đã thay đổi; giữ phiếu để đồng bộ lại.');
+      }
+    }
+
+    final ref = scopedDoc('orders', id),
+        notice = scopedDoc('notifications', '${id}_cancelled');
     return db.runTransaction((tx) async {
+      checkSession();
       final s = await tx.get(ref);
       if (s.exists && s.data()?['status'] == 'cancelled') {
         return {'id': id, 'status': 'cancelled', 'alreadyCancelled': true};
       }
       if (!s.exists || s.data()?['status'] != 'pending')
         throw StateError('Chỉ hủy được phiếu đang chờ.');
+      checkSession();
       tx.update(ref, {
         'status': 'cancelled',
-        'cancelledBy': uid,
+        'cancelledBy': actor,
         'cancelledAt': FieldValue.serverTimestamp()
       });
       tx.set(notice,

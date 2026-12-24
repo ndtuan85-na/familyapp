@@ -153,6 +153,8 @@ class _BookkeepingState extends State<BookkeepingScreen> {
         _customerLastSale.addAll(customerLastSale);
         _cacheLoaded = true;
       });
+    } catch (error, stack) {
+      debugPrint('FamilyApp form cache: $error\n$stack');
     } finally {
       _loadingCache = false;
     }
@@ -171,30 +173,61 @@ class _BookkeepingState extends State<BookkeepingScreen> {
     );
   }
 
+  Map<String, dynamic> _draftLine(LineDraft l) {
+    if (l.product == null || l.product!.trim().isEmpty) {
+      throw StateError('Bấm Tìm và chọn hải sản trước.');
+    }
+    final unit = l.unit.text.trim();
+    if (unit.isEmpty || unit.length > 30) throw StateError('Nhập đơn vị hợp lệ.');
+    final q = parseOrderQuantity(l.qty.text, 'Số lượng');
+    final f = parseOrderQuantity(l.factor.text, 'Hệ số');
+    orderBaseMilli(q, f);
+    if (l.price.text.trim().isEmpty) throw StateError('Nhập đơn giá.');
+    final price = parseOrderAmount(l.price.text, 'Đơn giá');
+    orderLineTotal(q, price);
+    if (l.productData != null) {
+      final product = l.productData!;
+      final base = product['baseUnit'];
+      final units = product['units'];
+      final configured = units is Map ? units[unit] : null;
+      if ((unit == base && f != 1000) ||
+          (unit != base && configured != f && configured != -1)) {
+        throw StateError('Đơn vị/hệ số chưa khớp danh mục.');
+      }
+    }
+    return {
+      'productId': l.product,
+      'unit': unit,
+      'quantityMilli': q,
+      'factorMilli': f,
+      'unitPrice': price,
+      if (kind == 'purchase')
+        'salePriceVnd': parseOrderAmount(l.salePrice.text, 'Giá bán sau nhập'),
+    };
+  }
+
   String? _draftError() {
     if (partyId == null && !(kind == 'sale' && newCustomer != null)) {
       return kind == 'purchase' ? 'Hãy chọn nhà cung cấp.' : 'Hãy chọn khách hàng.';
     }
+    if (lines.isEmpty || lines.length > 100) return 'Phiếu cần 1–100 mặt hàng.';
+    final totals = <int>[];
     for (var i = 0; i < lines.length; i++) {
-      final l = lines[i];
-      if (l.product == null || l.product!.trim().isEmpty) {
-        return 'Mặt hàng ${i + 1}: hãy bấm Tìm và chọn hải sản.';
-      }
-      final q = double.tryParse(l.qty.text.replaceAll(',', '.'));
-      final f = double.tryParse(l.factor.text.replaceAll(',', '.'));
-      if (q == null || !q.isFinite || q < 0.001 || f == null || !f.isFinite || f < 0.001 || l.unit.text.trim().isEmpty) {
-        return 'Mặt hàng ${i + 1}: kiểm tra đơn vị, số lượng và hệ số.';
-      }
       try {
-        if (l.price.text.trim().isEmpty) return 'Mặt hàng ${i + 1}: nhập đơn giá.';
-        parseOrderAmount(l.price.text, 'Đơn giá');
-        if (kind == 'purchase') parseOrderAmount(l.salePrice.text, 'Giá bán sau nhập');
-      } on StateError catch (e) { return 'Mặt hàng ${i + 1}: ${e.message}'; }
+        final row = _draftLine(lines[i]);
+        totals.add(orderLineTotal(row['quantityMilli'] as int, row['unitPrice'] as int));
+      } on StateError catch (e) {
+        return 'Mặt hàng ${i + 1}: ${e.message}';
+      }
     }
     try {
-      parseOrderAmount(paid.text, 'Tiền đã trả');
-      if (kind == 'purchase') parseOrderAmount(fee.text, 'Chi phí thu mua');
-      if (kind == 'sale') parseOrderAmount(discount.text, 'Giảm giá');
+      final gross = orderGross(totals);
+      final paidAmount = parseOrderAmount(paid.text, 'Tiền đã trả');
+      final feeAmount = kind == 'purchase' ? parseOrderAmount(fee.text, 'Chi phí thu mua') : 0;
+      final discountAmount = kind == 'sale' ? parseOrderAmount(discount.text, 'Giảm giá') : 0;
+      if (kind == 'purchase' && gross <= 0) return 'Tổng tiền hàng nhập phải lớn hơn 0.';
+      final due = kind == 'purchase' ? orderGross([gross, feeAmount]) : gross - discountAmount;
+      if (due < 0 || paidAmount > due) return 'Tiền thanh toán hoặc giảm giá vượt tổng tiền.';
     } on StateError catch (e) { return '${e.message}'; }
     return null;
   }
@@ -205,50 +238,13 @@ class _BookkeepingState extends State<BookkeepingScreen> {
     if (validation != null) { message(validation); return; }
     setState(() => busy = true);
     try {
-      final data = <Map<String, dynamic>>[];
-      if (partyId == null && !(kind == 'sale' && newCustomer != null)) {
-        throw StateError(kind == 'purchase'
-            ? 'Hãy chọn nhà cung cấp.'
-            : 'Hãy chọn khách đã mua hoặc thêm khách mới.');
-      }
-      for (final l in lines) {
-        if (l.product == null) throw StateError('Chọn mặt hàng trên từng dòng');
-        final qValue = double.tryParse(l.qty.text.replaceAll(',', '.'));
-        final fValue = double.tryParse(l.factor.text.replaceAll(',', '.'));
-        final priceValue =
-            parseOrderAmount(l.price.text, 'Đơn giá');
-        if (qValue == null ||
-            qValue <= 0 ||
-            fValue == null ||
-            fValue <= 0 ||
-            priceValue < 0) {
-          throw StateError(
-              'Kiểm tra số lượng, hệ số quy đổi và đơn giá trên từng dòng.');
-        }
-        final q = (qValue * 1000).round();
-        final f = (fValue * 1000).round();
-        final line = <String, dynamic>{
-          'productId': l.product,
-          'unit': l.unit.text.trim(),
-          'quantityMilli': q,
-          'factorMilli': f,
-          'unitPrice': priceValue
-        };
-        if (kind == 'purchase') {
-          final salePriceValue =
-              parseOrderAmount(l.salePrice.text, 'Giá bán sau nhập');
-          if (salePriceValue < 0)
-            throw StateError('Giá bán sau nhập không hợp lệ.');
-          line['salePriceVnd'] = salePriceValue;
-        }
-        data.add(line);
-      }
+      final data = lines.map(_draftLine).toList();
       final payload = <String, dynamic>{
         'idempotencyKey': operationKey,
         'kind': kind,
         'counterpartyId': partyId,
         if (newCustomer != null && kind == 'sale') ...{
-          'newCounterpartyId': const Uuid().v4(),
+          'newCounterpartyId': '${operationKey}_customer',
           'newCounterparty': newCustomer,
         },
         'lines': data,
@@ -261,7 +257,7 @@ class _BookkeepingState extends State<BookkeepingScreen> {
           .queueAndSync('createOrder', payload, id: operationKey);
       message(synced
           ? 'Đã đồng bộ phiếu chờ ${kind == 'purchase' ? 'nhập' : 'xuất'}: $operationKey'
-          : 'Đã lưu phiếu trên thiết bị. Sẽ tự đồng bộ khi có mạng; mã $operationKey.');
+          : 'Đã lưu phiếu trên thiết bị; chưa được máy chủ xác nhận. Mã $operationKey. Kiểm tra Phiếu chờ đồng bộ. ${CloudSync.instance.lastSyncError ?? ''}');
       if (mounted) Navigator.pop(context);
     } catch (e, stack) {
       debugPrint('FamilyApp save [$operationKey]: $e\n$stack');
@@ -287,7 +283,7 @@ class _BookkeepingState extends State<BookkeepingScreen> {
       } catch (_) {
         // Preserve the original error when local storage cannot be read.
       }
-      var detail = 'v0.1.4 · $e';
+      var detail = 'v0.1.5 · $e';
       if (detail.contains('not-found') || detail.contains('NOT_FOUND')) {
         detail =
             'Không tìm thấy dữ liệu cần thiết. Kiểm tra lại danh mục và khách hàng/nhà cung cấp.';
@@ -296,7 +292,16 @@ class _BookkeepingState extends State<BookkeepingScreen> {
         detail =
             'Tài khoản chưa có quyền hộ gia đình hoặc Firestore Rules chưa được Publish đúng bản.';
       }
-      message('Chưa ghi được phiếu. Giữ mã giao dịch $operationKey. $detail');
+      if (mounted) {
+        await showDialog<void>(context: context, builder: (dialogContext) =>
+          AlertDialog(
+            title: const Text('Chưa xác nhận được phiếu'),
+            content: SingleChildScrollView(child: SelectableText(
+              'Giữ mã giao dịch $operationKey.\n$detail\n'
+              'Kiểm tra danh sách phiếu và hàng đợi trước khi tạo lại.')),
+            actions: [TextButton(onPressed: () => Navigator.pop(dialogContext), child: const Text('Đóng'))],
+          ));
+      }
     } finally {
       if (mounted) setState(() => busy = false);
     }
@@ -382,6 +387,7 @@ class _BookkeepingState extends State<BookkeepingScreen> {
     final data = selected.data;
     setState(() {
       line.product = selected.id;
+      line.productData = Map<String, dynamic>.from(data);
       line.productName = '${data['name'] ?? 'Mặt hàng đã chọn'}';
       line.unit.text = '${data['baseUnit'] ?? 'kg'}';
       line.factor.text = '1';
@@ -418,13 +424,17 @@ class _BookkeepingState extends State<BookkeepingScreen> {
     }
   }
 
-  int _estimatedGross() => lines.fold<int>(0, (total, line) {
-        final quantity =
-            (double.tryParse(line.qty.text.replaceAll(',', '.')) ?? 0) * 1000;
-        final milli = quantity.isFinite ? quantity.round() : 0;
-        final price = _amountValue(line.price);
-        return total + (price * milli + 500) ~/ 1000;
-      });
+  int _estimatedGross() {
+    try {
+      return orderGross(lines.map((line) {
+        try {
+          return orderLineTotal(parseOrderQuantity(line.qty.text, 'Số lượng'), _amountValue(line.price));
+        } on StateError {
+          return 0;
+        }
+      }));
+    } on StateError { return 0; }
+  }
 
   String _formatVnd(int value) =>
       '${NumberFormat.decimalPattern('vi_VN').format(value)} đ';
@@ -436,8 +446,8 @@ class _BookkeepingState extends State<BookkeepingScreen> {
     }
     final goodsTotal = _estimatedGross();
     final paidAmount = _amountValue(paid);
-    final feeAmount = _amountValue(fee);
-    final discountAmount = _amountValue(discount);
+    final feeAmount = kind == 'purchase' ? _amountValue(fee) : 0;
+    final discountAmount = kind == 'sale' ? _amountValue(discount) : 0;
     final dueBeforePayment = kind == 'purchase'
         ? goodsTotal + feeAmount
         : (goodsTotal - discountAmount).clamp(0, goodsTotal);
@@ -446,7 +456,7 @@ class _BookkeepingState extends State<BookkeepingScreen> {
         remaining < 0 || (kind == 'sale' && discountAmount > goodsTotal);
     return Scaffold(
         appBar: AppBar(title: const Text('Phiếu nhiều mặt hàng')),
-        body: ListView(padding: const EdgeInsets.all(16), children: [
+        body: AbsorbPointer(absorbing: busy, child: ListView(padding: const EdgeInsets.all(16), children: [
           Align(
               alignment: Alignment.centerRight,
               child: TextButton.icon(
@@ -465,7 +475,12 @@ class _BookkeepingState extends State<BookkeepingScreen> {
                 kind
               },
               onSelectionChanged: (v) => setState(() {
+                    if (kind == v.first) return;
                     kind = v.first;
+                    for (final line in lines) {
+                      line.product = null;
+                      line.productData = null;
+                    }
                     partyId = null;
                     newCustomer = null;
                   })),
@@ -793,7 +808,7 @@ class _BookkeepingState extends State<BookkeepingScreen> {
           FilledButton(
               onPressed: busy || paymentInvalid || _draftError() != null ? null : save,
               child: Text(busy ? 'Đang lưu...' : 'Tạo phiếu chờ xác nhận')),
-        ]));
+        ])));
   }
 
   Widget _estimateRow(String label, String value,
@@ -817,6 +832,7 @@ class _BookkeepingState extends State<BookkeepingScreen> {
 
 class LineDraft {
   String? product;
+  Map<String, dynamic>? productData;
   String productName = 'Mặt hàng đã chọn';
   final unit = TextEditingController(text: 'kg'),
       qty = TextEditingController(text: '1'),
