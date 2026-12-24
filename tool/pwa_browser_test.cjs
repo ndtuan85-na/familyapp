@@ -36,9 +36,9 @@ const server = http.createServer((req,res) => {
     const manifest=await cdp.send('Page.getAppManifest');
     assert.equal(manifest.errors.filter(x=>x.critical).length,0);
     assert.equal(JSON.parse(manifest.data).display,'standalone');
-    assert.equal(await page.evaluate(()=>window.familyappAvailableVersion()),'0.1.8');
-    await page.route('**/familyapp-version.json?*', route=>route.fulfill({contentType:'application/json',body:'{"version":"0.1.9"}'}));
-    assert.equal(await page.evaluate(()=>window.familyappAvailableVersion()),'0.1.9');
+    assert.equal(await page.evaluate(()=>window.familyappAvailableVersion()),'0.1.10');
+    await page.route('**/familyapp-version.json?*', route=>route.fulfill({contentType:'application/json',body:'{"version":"0.2.0"}'}));
+    assert.equal(await page.evaluate(()=>window.familyappAvailableVersion()),'0.2.0');
     await page.unroute('**/familyapp-version.json?*');
     await page.context().setOffline(true);
     assert.equal(await page.evaluate(()=>window.familyappAvailableVersion()),'');

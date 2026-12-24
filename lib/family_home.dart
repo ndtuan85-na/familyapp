@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
@@ -147,11 +148,12 @@ class _FamilyHomeScreenState extends State<FamilyHomeScreen> with WidgetsBinding
         householdId: sync.householdId!, onOpen: () => _open(const PendingSyncScreen()), onRefresh: _refresh, refreshing: refreshing),
       const SizedBox(height: 12),
       _OverviewData(key: ValueKey('overview-${sync.currentUser!.uid}-${sync.householdId}'), householdId: sync.householdId!,
-        onOrders: () => _open(const OrderManagementScreen()), onBalances: () => _open(const BalanceScreen()), onStock: () => setState(() => tab = 2)),
+        onOrders: () => _open(const OrderManagementScreen()), onSales: () => _open(const OrderManagementScreen(initialKind: 'sale')), onBalances: () => _open(const BalanceScreen()), onStock: () => setState(() => tab = 2)),
     ],
     const SizedBox(height: 18),
     _heading('Quản lý'),
-    _tile('Phiếu nhập / bán', 'Xác nhận giao dịch và theo dõi lịch sử', Icons.receipt_long_outlined, const OrderManagementScreen()),
+    _tile('Đơn bán & giao hàng', 'Chưa giao, đã giao, quá hẹn · xuất danh sách', Icons.local_shipping_outlined, const OrderManagementScreen(initialKind: 'sale')),
+    _tile('Phiếu nhập', 'Xác nhận hàng về kho', Icons.receipt_long_outlined, const OrderManagementScreen()),
     _tile('Công nợ & thu trả', 'Khách hàng, nhà cung cấp', Icons.account_balance_wallet_outlined, const BalanceScreen()),
     _tile('Chi phí & lợi nhuận', 'Báo cáo theo kỳ', Icons.query_stats, const ExpenseManagementScreen()),
   ]);
@@ -159,8 +161,8 @@ class _FamilyHomeScreenState extends State<FamilyHomeScreen> with WidgetsBinding
   Widget _orders() => Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
     _heading('Nhập và bán hàng'), _quickActions(), const SizedBox(height: 18),
     _tile('Phiếu chờ nhập', 'Kiểm tra trước khi xác nhận tăng tồn', Icons.move_to_inbox_outlined, const OrderManagementScreen()),
-    _tile('Đơn chờ giao', 'Xác nhận xuất hàng', Icons.local_shipping_outlined, const OrderManagementScreen(initialKind: 'sale')),
-    _tile('Lịch giao hàng', 'Lịch nhận và giao cho khách', Icons.calendar_month_outlined, const DeliveryPlannerScreen()),
+    _tile('Đơn bán & giao hàng', 'Chưa giao, đã giao, quá hẹn · xuất danh sách', Icons.local_shipping_outlined, const OrderManagementScreen(initialKind: 'sale')),
+    _tile('Lịch hẹn riêng', 'Nhắc hẹn cho khách, không thay thế đơn bán', Icons.calendar_month_outlined, const DeliveryPlannerScreen()),
     _tile('Sổ chứng từ / hoàn hàng', 'Lịch sử nhập xuất, trả hàng', Icons.receipt_long_outlined, const LedgerScreen()),
     _tile('Phiếu chờ đồng bộ', 'Giao dịch còn trên thiết bị', Icons.cloud_upload_outlined, const PendingSyncScreen()),
   ]);
@@ -200,7 +202,7 @@ class _FamilyHomeScreenState extends State<FamilyHomeScreen> with WidgetsBinding
         actions: [TextButton(onPressed: () => Navigator.pop(context), child: const Text('Đóng'))],
       )),
     )),
-    const Padding(padding: EdgeInsets.all(12), child: Text('FamilyApp v0.1.8', textAlign: TextAlign.center, style: TextStyle(color: Colors.grey))),
+    const Padding(padding: EdgeInsets.all(12), child: Text('FamilyApp v0.1.10', textAlign: TextAlign.center, style: TextStyle(color: Colors.grey))),
   ]);
 
   @override
@@ -213,7 +215,7 @@ class _FamilyHomeScreenState extends State<FamilyHomeScreen> with WidgetsBinding
           BrandLogo(size: 40), SizedBox(width: 8),
           Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
             Text('TÂM AN', style: TextStyle(fontSize: 19, letterSpacing: 1, fontWeight: FontWeight.w800)),
-            Text('Hải sản gia đình · v0.1.8', style: TextStyle(fontSize: 11, color: Color(0xff6b817c)), overflow: TextOverflow.ellipsis),
+            Text('Hải sản gia đình · v0.1.10', style: TextStyle(fontSize: 11, color: Color(0xff6b817c)), overflow: TextOverflow.ellipsis),
           ])),
         ]),
         actions: [
@@ -298,9 +300,9 @@ Widget _cacheNotice(_Snapshot data) => data.metadata.isFromCache || data.metadat
   : const SizedBox.shrink();
 
 class _OverviewData extends StatefulWidget {
-  const _OverviewData({super.key, required this.householdId, required this.onOrders, required this.onBalances, required this.onStock});
+  const _OverviewData({super.key, required this.householdId, required this.onOrders, required this.onSales, required this.onBalances, required this.onStock});
   final String householdId;
-  final VoidCallback onOrders, onBalances, onStock;
+  final VoidCallback onOrders, onSales, onBalances, onStock;
   @override
   State<_OverviewData> createState() => _OverviewDataState();
 }
@@ -310,6 +312,17 @@ class _OverviewDataState extends State<_OverviewData> {
   late final orders = _stream(widget.householdId, 'orders');
   late final stock = _stream(widget.householdId, 'stock');
   DateTime? _date(dynamic stamp) => stamp is Timestamp ? stamp.toDate().toLocal() : null;
+  Timer? _clock;
+  @override
+  void initState() {
+    super.initState();
+    _clock = Timer.periodic(const Duration(minutes: 1), (_) { if (mounted) setState(() {}); });
+  }
+  @override
+  void dispose() {
+    _clock?.cancel();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) => Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
@@ -382,13 +395,32 @@ class _OverviewDataState extends State<_OverviewData> {
       final pending = data.docs.where((d) => d.data()['status'] == 'pending');
       final purchase = pending.where((d) => d.data()['kind'] == 'purchase').length;
       final sale = pending.where((d) => d.data()['kind'] == 'sale').length;
+      final now = DateTime.now();
+      final overdue = pending.where((d) {
+        final row = d.data();
+        final time = _date(row['scheduledAt']);
+        return row['kind'] == 'sale' && time != null && time.isBefore(now);
+      }).length;
+      final delivered = data.docs.where((d) {
+        final row = d.data();
+        final at = _date(row['confirmedAt']);
+        return row['kind'] == 'sale' && row['status'] == 'confirmed' && at != null && DateUtils.isSameDay(at,now);
+      }).length;
       final unknown = data.metadata.isFromCache && data.docs.isEmpty;
-      return Card(child: ListTile(
-        leading: _iconBox(Icons.fact_check_outlined),
-        title: const Text('Phiếu chờ xác nhận', style: TextStyle(fontWeight: FontWeight.w700)),
-        subtitle: Text(unknown ? 'Chưa có số liệu máy chủ' : '$purchase phiếu nhập · $sale đơn bán${data.metadata.isFromCache ? ' · dữ liệu đệm' : ''}'),
-        trailing: const Icon(Icons.chevron_right), onTap: widget.onOrders,
-      ));
+      return Column(children: [
+        Card(child: ListTile(
+          leading: _iconBox(Icons.local_shipping_outlined),
+          title: const Text('Đơn bán & giao hàng', style: TextStyle(fontWeight:FontWeight.w800)),
+          subtitle: Text(unknown ? 'Chưa có số liệu máy chủ' : '$sale chưa giao · $overdue quá hẹn · $delivered đã giao hôm nay${data.metadata.isFromCache ? ' · dữ liệu đệm' : ''}'),
+          trailing: const Icon(Icons.chevron_right), onTap: widget.onSales,
+        )),
+        Card(child: ListTile(
+          leading: _iconBox(Icons.fact_check_outlined),
+          title: const Text('Phiếu nhập chờ xác nhận', style: TextStyle(fontWeight: FontWeight.w700)),
+          subtitle: Text(unknown ? 'Chưa có số liệu máy chủ' : '$purchase phiếu nhập${data.metadata.isFromCache ? ' · dữ liệu đệm' : ''}'),
+          trailing: const Icon(Icons.chevron_right), onTap: widget.onOrders,
+        )),
+      ]);
     }),
   ]);
   Widget _heroMetric(String name, String value) => Column(crossAxisAlignment: CrossAxisAlignment.start, children: [

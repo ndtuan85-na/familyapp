@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'cloud_sync.dart';
 import 'v2_api.dart';
+import 'sales_delivery_screen.dart';
 
 String _orderMoney(dynamic value) =>
     '${NumberFormat.decimalPattern('vi_VN').format((value as num?)?.toInt() ?? 0)} đ';
@@ -311,8 +312,13 @@ class _OrderManagementScreenState extends State<OrderManagementScreen> {
           body: Center(
               child: Text('Đăng nhập tài khoản gia đình để xem phiếu.')));
     }
+    if (kind == 'sale') {
+      return SalesDeliveryScreen(onPurchase: () => setState(() {
+        kind = 'purchase'; status = 'all'; selectedIds.clear();
+      }));
+    }
     return Scaffold(
-      appBar: AppBar(title: const Text('Theo dõi nhập / xuất hàng')),
+      appBar: AppBar(title: const Text('Theo dõi phiếu nhập')),
       body: Column(children: [
         Padding(
             padding: const EdgeInsets.fromLTRB(12, 8, 12, 4),

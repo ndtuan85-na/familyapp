@@ -141,6 +141,8 @@ class FamilyApi {
       throw StateError('Tiền trả vượt tổng tiền nhập.');
     if (kind == 'sale' && (discount > gross || paid > gross - discount))
       throw StateError('Tiền thu/chiết khấu vượt tổng tiền bán.');
+    final deliveryNote = kind == 'sale' ? '${payload['deliveryNote'] ?? ''}'.trim() : '';
+    if (deliveryNote.length > 500) throw StateError('Ghi chú giao hàng tối đa 500 ký tự.');
     final ref = scopedDoc('orders', id);
     return db.runTransaction((tx) async {
       checkSession();
@@ -184,6 +186,11 @@ class FamilyApi {
         'kind': kind,
         'counterpartyId': partyId,
         'counterpartyName': savedPartyName,
+        if (kind == 'sale') ...{
+          'counterpartyPhone': '${partySnap.data()?['phone'] ?? newParty?['phone'] ?? ''}'.trim(),
+          'counterpartyAddress': '${partySnap.data()?['address'] ?? newParty?['address'] ?? ''}'.trim(),
+          if (deliveryNote.isNotEmpty) 'deliveryNote': deliveryNote,
+        },
         'lines': cooked,
         'paidVnd': paid,
         'feeVnd': fee,
@@ -200,7 +207,7 @@ class FamilyApi {
       tx.set(
           notice,
           _notice(
-              kind == 'purchase' ? 'Phiếu chờ nhập mới' : 'Đơn chờ xuất mới',
+              kind == 'purchase' ? 'Phiếu chờ nhập mới' : 'Đơn chưa giao mới',
               '$savedPartyName: $gross đ · dự kiến ${at.toLocal()}',
               'orderCreated',
               id));
@@ -415,6 +422,7 @@ class FamilyApi {
       });
       tx.update(orderRef, {
         'status': 'confirmed',
+        if (kind == 'sale') 'deliveryConfirmed': true,
         'confirmedBy': actor,
         'confirmedAt': FieldValue.serverTimestamp(),
         'documentId': docRef.id
@@ -424,7 +432,7 @@ class FamilyApi {
           _notice(
               kind == 'purchase'
                   ? 'Đã xác nhận nhập hàng'
-                  : 'Đã xác nhận xuất hàng',
+                  : 'Đã xác nhận bán/giao hàng',
               '${o['counterpartyName']}: $gross đ',
               'orderConfirmed',
               orderId));

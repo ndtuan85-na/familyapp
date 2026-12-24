@@ -56,11 +56,20 @@ Future<void> main() async {
     check((await orders.doc('purchase_smoke_001').get()).data()?['createdBy']==firstUid, 'Purchase ownership retained');
     final sale = <String,dynamic>{
       'idempotencyKey':'sale_smoke_001','kind':'sale','counterpartyId':'c1',
-      'scheduledAt':'2026-01-01T11:00:00Z','paidVnd':100000,
+      'scheduledAt':'2026-01-01T11:00:00Z','paidVnd':100000,'deliveryNote':'Test-only delivery',
       'lines':[{'productId':'p1','unit':'kg','quantityMilli':1000,'factorMilli':1000,'unitPrice':100000},
                {'productId':'p1','unit':'kg','quantityMilli':1000,'factorMilli':1000,'unitPrice':100000}],
     };
     check(await sync.queueAndSync('createOrder',sale,id:'sale_smoke_001'), 'Sale queue sync: ${sync.lastSyncError}');
+    final pendingSale = (await orders.doc('sale_smoke_001').get(const GetOptions(source: Source.server))).data()!;
+    check(pendingSale['status']=='pending' && pendingSale['counterpartyPhone']=='0000000000' && pendingSale['deliveryNote']=='Test-only delivery', 'Pending sale contact snapshot and note');
+    check((await stock.get()).data()?['qtyMilli']==5000, 'Pending sale must not change stock');
+    check(!(await docs.doc('sale_smoke_001_posted').get()).exists, 'Save alone does not create a posted sale');
+    final beforeDeliveryBalance = await balance.doc('customer_c1').get();
+    check(!beforeDeliveryBalance.exists || beforeDeliveryBalance.data()?['balanceVnd']==0, 'Save alone does not add customer debt');
+    await sync.logout();
+    await sync.login('smoke@example.test', 'test-only-password');
+    check((await orders.doc('sale_smoke_001').get(const GetOptions(source: Source.server))).data()?['status']=='pending', 'First account sees partner pending sale');
     check(await sync.queueOrderAction('confirmOrder','sale_smoke_001'), 'Confirm sale: ${sync.lastSyncError}');
     await FamilyApi.confirmOrder('sale_smoke_001');
     check((await stock.get()).data()?['qtyMilli']==3000, 'Sale quantity once');
@@ -70,8 +79,12 @@ Future<void> main() async {
     check((await Store.instance.pendingOperations(uid:sync.currentUser!.uid,householdId:sync.householdId)).isEmpty,'Queue empty after ack');
     check((await orders.doc('sale_smoke_001').get()).data()?['createdBy']==secondUid, 'Sale attributed to partner');
     await sync.logout();
-    await sync.login('smoke@example.test', 'test-only-password');
-    check((await stock.get(const GetOptions(source: Source.server))).data()?['qtyMilli']==3000, 'First member sees partner sale');
+    await sync.login('partner@example.test', 'test-only-password');
+    final delivered = (await orders.doc('sale_smoke_001').get(const GetOptions(source: Source.server))).data()!;
+    check(delivered['status']=='confirmed' && delivered['confirmedBy']==firstUid && delivered['deliveryConfirmed']==true, 'Partner sees delivered status and confirmer');
+    await FamilyApi.confirmOrder('sale_smoke_001');
+    check((await stock.get(const GetOptions(source: Source.server))).data()?['qtyMilli']==3000, 'Both members can see sale, duplicate confirm cannot double deduct');
+    check((await balance.doc('customer_c1').get(const GetOptions(source: Source.server))).data()?['balanceVnd']==100000, 'Duplicate confirm cannot double debt');
     var denied = false;
     try {
       await FirebaseFirestore.instance.collection('households').doc('other_household').collection('stock').doc('p1').get(const GetOptions(source: Source.server));

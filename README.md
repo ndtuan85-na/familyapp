@@ -1,3 +1,7 @@
+# FamilyApp v0.1.10
+
+Hướng dẫn bản mới nhất: [README_FIX_0.1.10.md](README_FIX_0.1.10.md). Phần dưới là tài liệu MVP lịch sử.
+
 # Hải sản gia đình — Flutter MVP v0.1
 
 Ứng dụng Flutter (Android/iOS) tiếng Việt, SQLite offline, đồng bộ Firestore theo hộ gia đình (2–5 người) sau cấu hình Firebase.

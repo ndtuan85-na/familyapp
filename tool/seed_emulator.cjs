@@ -20,6 +20,6 @@
   await put('members/'+partnerId,{householdId:str('smoke_household')});
   await put('households/smoke_household/products/p1',{name:str('Fake product'),baseUnit:str('kg')});
   await put('households/smoke_household/suppliers/s1',{name:str('Fake supplier')});
-  await put('households/smoke_household/customers/c1',{name:str('Fake customer')});
+  await put('households/smoke_household/customers/c1',{name:str('Fake customer'),phone:str('0000000000'),address:str('Test-only address')});
   console.log('Isolated emulator fixtures ready');
 })().catch(error=>{console.error(error);process.exitCode=1;});

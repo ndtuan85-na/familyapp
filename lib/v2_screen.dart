@@ -25,6 +25,8 @@ class BookkeepingScreen extends StatefulWidget {
 class _BookkeepingState extends State<BookkeepingScreen> {
   late String kind = widget.initialKind == 'purchase' ? 'purchase' : 'sale';
   bool showAdjustments = false;
+  bool showDeliveryNote = false;
+  final deliveryNote = TextEditingController();
   String? partyId;
   Map<String, String>? newCustomer;
   bool busy = false;
@@ -104,6 +106,7 @@ class _BookkeepingState extends State<BookkeepingScreen> {
 
   @override
   void dispose() {
+    deliveryNote.dispose();
     paid.dispose();
     fee.dispose();
     discount.dispose();
@@ -265,12 +268,17 @@ class _BookkeepingState extends State<BookkeepingScreen> {
         'feeVnd': kind == 'purchase' ? parseOrderAmount(fee.text, 'Chi phí thu mua') : 0,
         'discountVnd': kind == 'sale' ? parseOrderAmount(discount.text, 'Giảm giá') : 0,
         'scheduledAt': scheduledAt.toIso8601String(),
+        if (kind == 'sale' && deliveryNote.text.trim().isNotEmpty) 'deliveryNote': deliveryNote.text.trim(),
       };
       final synced = await CloudSync.instance
           .queueAndSync('createOrder', payload, id: operationKey);
+      // Creating a sale only saves a pending order. Delivery is a distinct
+      // action in SalesDeliveryScreen, never part of save().
       message(synced
-          ? 'Đã đồng bộ phiếu chờ ${kind == 'purchase' ? 'nhập' : 'xuất'}: $operationKey'
-          : 'Đã lưu phiếu trên thiết bị; chưa được máy chủ xác nhận. Mã $operationKey. Kiểm tra Phiếu chờ đồng bộ. ${CloudSync.instance.lastSyncError ?? ''}');
+          ? (kind == 'purchase'
+              ? 'Đã lưu phiếu chờ nhập: $operationKey'
+              : 'Đã lưu đơn. Vào Đơn bán & giao hàng khi khách đã nhận hàng.')
+          : 'Đã lưu phiếu trên thiết bị; đang chờ đồng bộ. Mã $operationKey. ${CloudSync.instance.lastSyncError ?? ''}');
       if (mounted) Navigator.pop(context);
     } catch (e, stack) {
       debugPrint('FamilyApp save [$operationKey]: $e\n$stack');
@@ -296,7 +304,7 @@ class _BookkeepingState extends State<BookkeepingScreen> {
       } catch (_) {
         // Preserve the original error when local storage cannot be read.
       }
-      var detail = 'v0.1.8 · $e';
+      var detail = 'v0.1.10 · $e';
       if (detail.contains('not-found') || detail.contains('NOT_FOUND')) {
         detail =
             'Không tìm thấy dữ liệu cần thiết. Kiểm tra lại danh mục và khách hàng/nhà cung cấp.';
@@ -523,13 +531,13 @@ class _BookkeepingState extends State<BookkeepingScreen> {
     return Scaffold(
         appBar: AppBar(title: Text(kind == 'purchase' ? 'Tạo phiếu nhập' : 'Tạo đơn bán')),
         body: SafeArea(top: false, bottom: false, child: AbsorbPointer(absorbing: busy, child: ListView(padding: const EdgeInsets.all(16), children: [
-          Align(
+          if (kind == 'purchase') Align(
               alignment: Alignment.centerRight,
               child: TextButton.icon(
                   onPressed: () => Navigator.push(
                       context,
                       MaterialPageRoute(
-                          builder: (_) => const OrderManagementScreen())),
+                          builder: (_) => OrderManagementScreen(initialKind: kind))),
                   icon: const Icon(Icons.list_alt),
                   label: const Text('Danh sách phiếu'))),
           SegmentedButton<String>(
@@ -550,6 +558,7 @@ class _BookkeepingState extends State<BookkeepingScreen> {
                     partyId = null;
                     newCustomer = null;
                     showAdjustments = false;
+                    showDeliveryNote = false;
                   })),
           const SizedBox(height: 12),
           StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
@@ -815,6 +824,16 @@ class _BookkeepingState extends State<BookkeepingScreen> {
               onChanged: (_) => setState(() {}), decoration: const InputDecoration(labelText: 'Giảm giá (đ)')),
           ],
           const SizedBox(height: 12),
+          if (kind == 'sale') ...[
+            TextButton.icon(
+              onPressed: () => setState(() => showDeliveryNote = !showDeliveryNote),
+              icon: Icon(showDeliveryNote ? Icons.expand_less : Icons.note_add_outlined),
+              label: const Text('Ghi chú giao hàng (tùy chọn)'),
+            ),
+            if (showDeliveryNote || deliveryNote.text.isNotEmpty)
+              TextField(controller: deliveryNote, maxLength: 500, maxLines: 2,
+                decoration: const InputDecoration(labelText:'Ghi chú giao hàng',hintText:'Địa điểm, giờ nhận, lưu ý')),
+          ],
           Card(
             color: Theme.of(context).colorScheme.secondaryContainer,
             child: Padding(
@@ -879,7 +898,7 @@ class _BookkeepingState extends State<BookkeepingScreen> {
               FilledButton.icon(
                 onPressed: busy || paymentInvalid || _draftError() != null ? null : save,
                 icon: busy ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2)) : const Icon(Icons.check),
-                label: Text(busy ? 'Đang lưu…' : kind == 'purchase' ? 'Lưu phiếu nhập' : 'Lưu đơn bán'),
+                label: Text(busy ? 'Đang lưu…' : kind == 'purchase' ? 'Lưu phiếu nhập' : 'Lưu đơn hàng'),
               ),
             ]),
           ),

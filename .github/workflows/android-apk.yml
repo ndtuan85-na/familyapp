@@ -26,7 +26,9 @@ jobs:
         run: node --test
 
       - name: Test local SQLite schema
-        run: python3 tool/sqlite_contract_test.py
+        run: |
+          python3 tool/sqlite_contract_test.py
+          python3 tool/sale_workflow_contract_test.py
 
   build-android:
     name: Build Android APK
