@@ -141,6 +141,13 @@ Future<void> main() async {
     await FamilyApi.recordSettlement(supplierReceipt);
     await FamilyApi.recordSettlement(supplierReceipt);
     check((await balance.doc('supplier_$supplierId').get()).data()?['balanceVnd']==supplierBefore-50000,'Supplier paid once');
+    final customerBefore=(await balance.doc('customer_c1').get()).data()?['balanceVnd'];
+    await FamilyApi.master('customers','c1',{'name':'Updated test contact','phone':'0900000001','address':'Test-only'},requireExisting:true);
+    check((await FamilyApi.collection('customers').doc('c1').get()).data()?['phone']=='0900000001','Partner information updated in same ID');
+    check((await balance.doc('customer_c1').get()).data()?['balanceVnd']==customerBefore,'Contact edit does not affect debt');
+    var missingEditDenied=false;
+    try{await FamilyApi.master('customers','missing_test_contact',{'name':'Missing'},requireExisting:true);}catch(_){missingEditDenied=true;}
+    check(missingEditDenied,'Edit cannot recreate missing customer');
     var denied = false;
     try {
       await FirebaseFirestore.instance.collection('households').doc('other_household').collection('stock').doc('p1').get(const GetOptions(source: Source.server));

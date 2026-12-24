@@ -1,20 +1,30 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/material.dart';
 import 'package:uuid/uuid.dart';
+import 'package:intl/intl.dart';
+import 'balance_screen.dart';
+import 'customer_search.dart';
+import 'phone_contacts_screen.dart';
 
 import 'cloud_sync.dart';
 import 'v2_api.dart';
 
 class MasterDataScreen extends StatefulWidget {
-  const MasterDataScreen({super.key, this.initialTab = 0});
+  const MasterDataScreen({super.key, this.initialTab = 0, this.partnersOnly = false});
   final int initialTab;
+  final bool partnersOnly;
 
   @override
   State<MasterDataScreen> createState() => _MasterDataScreenState();
 }
 
 class _MasterDataScreenState extends State<MasterDataScreen> {
-  late int tab = widget.initialTab.clamp(0, 2).toInt();
+  late int tab = widget.initialTab.clamp(widget.partnersOnly?1:0, 2).toInt();
+  late final String? owner, household;
+  @override void initState(){super.initState();owner=CloudSync.instance.currentUser?.uid;household=CloudSync.instance.householdId;}
+  bool get sameSession=>owner==CloudSync.instance.currentUser?.uid&&household==CloudSync.instance.householdId;
+  final streams=<String,Stream<QuerySnapshot<Map<String,dynamic>>>>{};
+  Stream<QuerySnapshot<Map<String,dynamic>>> _stream(String name)=>streams.putIfAbsent(name,()=>FamilyApi.collection(name).snapshots(includeMetadataChanges:true));
   bool busy = false;
   final search = TextEditingController();
 
@@ -33,71 +43,55 @@ class _MasterDataScreenState extends State<MasterDataScreen> {
           .showSnackBar(SnackBar(content: Text(value)));
   }
 
-  Future<void> addParty() async {
-    final isCustomer = tab == 1;
-    final name = TextEditingController();
-    final phone = TextEditingController();
-    final address = TextEditingController();
-    final work = TextEditingController();
-    final result = await showDialog<Map<String, String>>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: Text(isCustomer ? 'Thêm khách hàng' : 'Thêm nhà cung cấp'),
-        content: SingleChildScrollView(
-          child: Column(mainAxisSize: MainAxisSize.min, children: [
-            TextField(
-                controller: name,
-                autofocus: true,
-                textCapitalization: TextCapitalization.words,
-                decoration: const InputDecoration(labelText: 'Tên *')),
-            TextField(
-                controller: phone,
-                keyboardType: TextInputType.phone,
-                decoration: const InputDecoration(labelText: 'Số điện thoại')),
-            ExpansionTile(
-              tilePadding: EdgeInsets.zero,
-              title: const Text('Thông tin khác (không bắt buộc)'),
-              children: [
-                TextField(controller: address, textCapitalization: TextCapitalization.sentences,
-                  decoration: const InputDecoration(labelText: 'Địa chỉ')),
-                if (isCustomer) TextField(controller: work, decoration: const InputDecoration(labelText: 'Nơi làm việc')),
-              ],
-            ),
-          ]),
-        ),
-        actions: [
-          TextButton(
-              onPressed: () => Navigator.pop(dialogContext),
-              child: const Text('Hủy')),
-          FilledButton(
-              onPressed: () => Navigator.pop(dialogContext, {
-                    'name': name.text.trim(),
-                    'phone': phone.text.trim(),
-                    'address': address.text.trim(),
-                    'work': work.text.trim(),
-                  }),
-              child: const Text('Lưu')),
-        ],
-      ),
-    );
-    name.dispose();
-    phone.dispose();
-    address.dispose();
-    work.dispose();
-    if (result == null) return;
-    if (result['name']!.isEmpty) {
-      message('Bạn nhập tên trước nhé.');
-      return;
-    }
-    setState(() => busy = true);
-    try {
-      await FamilyApi.master(kinds[tab], const Uuid().v4(), result);
-      message(isCustomer ? 'Đã thêm khách hàng.' : 'Đã thêm nhà cung cấp.');
-    } catch (e) {
-      message(_callableHelp(e, 'Không lưu được'));
-    } finally {
-      if (mounted) setState(() => busy = false);
-    }
+  Future<void> addParty() => _partyForm();
+  Future<void> _partyForm({String? id,Map<String,dynamic>? existing,Map<String,String>? contact}) async {
+    if(busy||!sameSession)return;
+    final selectedTab=tab, kind=kinds[selectedTab], customer=selectedTab==1;
+    final original=existing??const <String,dynamic>{};
+    final result=await showDialog<Map<String,String>>(context:context,builder:(_)=>_PartyForm(
+      customer:customer,editing:id!=null,initial:{
+        'name':'${original['name']??contact?['name']??''}',
+        'phone':'${original['phone']??contact?['phone']??''}',
+        'address':'${original['address']??''}',
+        'work':'${original['work']??''}',
+      },
+    ));
+    if(result==null||!mounted||!sameSession)return;
+    setState(()=>busy=true);
+    try{
+      final key=contactPhoneKey(result['phone']??'');
+      if(key.isNotEmpty){
+        final all=await FamilyApi.collection(kind).get(const GetOptions(source:Source.server));
+        if(!mounted||!sameSession)return;
+        final matches=all.docs.where((d)=>d.id!=id&&contactPhoneKey('${d.data()['phone']??''}')==key).toList();
+        if(matches.isNotEmpty){
+          final proceed=await showDialog<bool>(context:context,builder:(ctx)=>AlertDialog(
+            title:const Text('Số điện thoại đã có'),
+            content:Text('Trùng số với: ${matches.map((d)=>d.data()['name']??d.id).join(', ')}. Chỉ lưu tiếp nếu là đối tác khác dùng chung số.'),
+            actions:[TextButton(onPressed:()=>Navigator.pop(ctx,false),child:const Text('Quay lại')),FilledButton(onPressed:()=>Navigator.pop(ctx,true),child:const Text('Vẫn lưu'))],
+          ));
+          if(proceed!=true||!mounted||!sameSession)return;
+        }
+      }
+      if(!sameSession||!mounted)return;
+      // Keep the original ID so historical orders, balances and documents stay linked.
+      await FamilyApi.master(kind,id??const Uuid().v4(),result,requireExisting:id!=null);
+      message(id==null?'Đã thêm đối tác.':'Đã cập nhật thông tin đối tác.');
+    }catch(e){message(_callableHelp(e,'Không lưu được'));}
+    finally{if(mounted)setState(()=>busy=false);}
+  }
+
+  Future<void> _addFromContact()async{
+    final selectedTab=tab;
+    final chosen=await Navigator.push<Map<String,String>>(context,MaterialPageRoute(builder:(_)=>const PhoneContactsScreen()));
+    if(chosen==null||!mounted||!sameSession||selectedTab!=tab)return;
+    await _partyForm(contact:chosen);
+  }
+
+  void _openPartyDebt(String id,Map<String,dynamic> row){
+    Navigator.push(context,MaterialPageRoute(builder:(_)=>PartyDebtScreen(
+      partyId:id,partyName:'${row['name']??id}',phone:'${row['phone']??''}',customer:tab==1,
+    )));
   }
 
   Future<void> addProduct() async {
@@ -191,7 +185,7 @@ class _MasterDataScreenState extends State<MasterDataScreen> {
         ],
       ),
     );
-    if (approved != true || !mounted) return;
+    if (approved != true || !mounted || !sameSession) return;
     setState(() => busy = true);
     try {
       await FamilyApi.deleteMasterItem(kind, id);
@@ -215,7 +209,7 @@ class _MasterDataScreenState extends State<MasterDataScreen> {
 
   @override
   Widget build(BuildContext context) {
-    if (!CloudSync.instance.ready || CloudSync.instance.householdId == null) {
+    if (!CloudSync.instance.ready || CloudSync.instance.householdId == null || !sameSession) {
       return const Scaffold(
           body: Center(
               child:
@@ -223,7 +217,7 @@ class _MasterDataScreenState extends State<MasterDataScreen> {
     }
     final kind = kinds[tab];
     return Scaffold(
-      appBar: AppBar(title: const Text('Danh mục & đối tác')),
+      appBar: AppBar(title: Text(widget.partnersOnly?'Khách hàng & nhà cung cấp':'Danh mục & đối tác')),
       floatingActionButton: FloatingActionButton.extended(
         onPressed: busy ? null : (tab == 0 ? addProduct : addParty),
         icon: Icon(tab == 0
@@ -240,11 +234,11 @@ class _MasterDataScreenState extends State<MasterDataScreen> {
             padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
             child: SegmentedButton<int>(
               segments: [
-                for (var i = 0; i < labels.length; i++)
+                for (var i = widget.partnersOnly?1:0; i < labels.length; i++)
                   ButtonSegment(value: i, label: Text(labels[i]))
               ],
               selected: {tab},
-              onSelectionChanged: (value) => setState(() {
+              onSelectionChanged: busy ? null : (value) => setState(() {
                 tab = value.first;
                 search.clear();
               }),
@@ -260,6 +254,9 @@ class _MasterDataScreenState extends State<MasterDataScreen> {
                       tab == 0 ? 'Tìm hải sản' : 'Tìm theo tên hoặc điện thoại',
                   border: const OutlineInputBorder()),
             )),
+        if(tab!=0) Align(alignment:Alignment.centerRight,child:Padding(padding:const EdgeInsets.symmetric(horizontal:12),child:TextButton.icon(
+          icon:const Icon(Icons.contacts_outlined),label:const Text('Thêm từ danh bạ'),onPressed:busy?null:_addFromContact,
+        ))),
         if (tab == 0)
           Padding(
               padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
@@ -278,61 +275,86 @@ class _MasterDataScreenState extends State<MasterDataScreen> {
               ))),
         Expanded(
             child: StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
-          stream: FamilyApi.collection(kind).orderBy('name').snapshots(),
+          key:ValueKey(kind),
+          stream: _stream(kind),
           builder: (context, snapshot) {
             if (snapshot.hasError)
               return Center(
                   child: Text('Không tải được danh mục: ${snapshot.error}'));
             if (!snapshot.hasData)
               return const Center(child: CircularProgressIndicator());
-            final query = search.text.trim().toLowerCase();
-            final docs = snapshot.data!.docs.where((doc) {
-              final data = doc.data();
-              return '${data['name'] ?? ''} ${data['phone'] ?? ''} ${data['category'] ?? ''}'
-                  .toLowerCase()
-                  .contains(query);
-            }).toList();
-            if (docs.isEmpty)
-              return Center(
-                  child: Text(tab == 0
-                      ? 'Chưa có hải sản. Bấm “Nạp danh mục”.'
-                      : 'Chưa có dữ liệu. Bấm nút thêm để tạo.'));
-            return ListView.builder(
-              padding: const EdgeInsets.fromLTRB(12, 0, 12, 88),
-              itemCount: docs.length,
-              itemBuilder: (context, index) {
-                final data = docs[index].data();
-                return Card(
-                    child: ListTile(
-                  leading: CircleAvatar(
-                      child: Icon(tab == 0
-                          ? Icons.set_meal_outlined
-                          : tab == 1
-                              ? Icons.person_outline
-                              : Icons.storefront_outlined)),
-                  title: Text('${data['name'] ?? docs[index].id}'),
-                  subtitle: Text(tab == 0
-                      ? '${data['category'] ?? 'Khác'} · ${data['baseUnit'] ?? 'kg'}'
-                      : [data['phone'], data['address']]
-                          .where(
-                              (value) => value != null && '$value'.isNotEmpty)
-                          .join(' · ')),
-                  trailing: IconButton(
-                    tooltip: 'Xóa danh mục',
-                    onPressed: busy
-                        ? null
-                        : () => deleteItem(
-                              docs[index].id,
-                              '${data['name'] ?? docs[index].id}',
-                            ),
-                    icon: const Icon(Icons.delete_outline),
-                  ),
+            final query=search.text.trim();
+            final docs=snapshot.data!.docs.where((doc){
+              final row=doc.data();
+              return tab==0?CustomerSearch.fold('${row['name']??''} ${row['category']??''}').contains(CustomerSearch.fold(query))
+                :CustomerSearch.matches('${row['name']??''}','${row['phone']??''}',query);
+            }).toList()..sort((a,b)=>CustomerSearch.fold('${a.data()['name']??''}').compareTo(CustomerSearch.fold('${b.data()['name']??''}')));
+            if(docs.isEmpty)return Center(child:Text(query.isNotEmpty?'Không tìm thấy kết quả.':tab==0?'Chưa có hải sản. Bấm “Nạp danh mục”.':'Chưa có đối tác. Bấm nút thêm để tạo.'));
+            Widget list(Map<String,int>? balances,bool cached)=>ListView.builder(
+              padding:const EdgeInsets.fromLTRB(12,0,12,88),itemCount:docs.length,itemBuilder:(context,index){
+                final doc=docs[index],row=doc.data(),name='${row['name']??doc.id}';
+                if(tab==0)return Card(child:ListTile(
+                  leading:const CircleAvatar(child:Icon(Icons.set_meal_outlined)),
+                  title:Text(name),subtitle:Text('${row['category']??'Khác'} · ${row['baseUnit']??'kg'}'),
+                  trailing:IconButton(tooltip:'Xóa danh mục',onPressed:busy?null:()=>deleteItem(doc.id,name),icon:const Icon(Icons.delete_outline)),
                 ));
+                final amount=balances==null?null:cached?balances[doc.id]:balances[doc.id]??0;
+                final debt=amount==null?'Chưa xác minh công nợ': '${tab==1?'Còn phải thu':'Còn phải trả'}: ${NumberFormat.decimalPattern('vi_VN').format(amount)} đ${cached?' (dữ liệu đệm)':''}';
+                return Card(child:Padding(padding:const EdgeInsets.symmetric(vertical:6,horizontal:12),child:Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
+                  ListTile(contentPadding:EdgeInsets.zero,leading:CircleAvatar(child:Icon(tab==1?Icons.person_outline:Icons.storefront_outlined)),
+                    title:Text(name,style:const TextStyle(fontWeight:FontWeight.w700)),
+                    subtitle:Text([row['phone'],row['address']].where((v)=>v!=null&&'$v'.trim().isNotEmpty).join(' · ')),
+                    trailing:PopupMenuButton<String>(tooltip:'Quản lý đối tác',enabled:!busy,onSelected:(v){
+                      if(v=='edit')_partyForm(id:doc.id,existing:row);
+                      if(v=='delete')deleteItem(doc.id,name);
+                    },itemBuilder:(_)=>const [
+                      PopupMenuItem(value:'edit',child:Text('Sửa thông tin')),
+                      PopupMenuItem(value:'delete',child:Text('Xóa danh mục')),
+                    ]),
+                    onTap:busy?null:()=>_partyForm(id:doc.id,existing:row),
+                  ),
+                  Text(debt,style:TextStyle(fontWeight:FontWeight.w600,color:amount!=null&&amount>0?Theme.of(context).colorScheme.error:null)),
+                  Align(alignment:Alignment.centerRight,child:TextButton.icon(onPressed:busy?null:()=>_openPartyDebt(doc.id,row),icon:const Icon(Icons.account_balance_wallet_outlined,size:18),label:const Text('Xem công nợ'))),
+                ])));
               },
             );
+            if(tab==0)return list(null,false);
+            return StreamBuilder<QuerySnapshot<Map<String,dynamic>>>(stream:_stream('balances'),builder:(context,b){
+              final data=b.data, prefix=tab==1?'customer_':'supplier_';
+              final cached=data?.metadata.isFromCache==true||data?.metadata.hasPendingWrites==true;
+              final amounts=data==null||b.hasError||(cached&&data.docs.isEmpty)?null:<String,int>{
+                for(final d in data.docs)if(d.id.startsWith(prefix))d.id.substring(prefix.length):(d.data()['balanceVnd'] as num?)?.toInt()??0,
+              };
+              return list(amounts,cached);
+            });
           },
         )),
       ]),
     );
   }
+}
+
+
+class _PartyForm extends StatefulWidget{
+  const _PartyForm({required this.customer,required this.editing,required this.initial});
+  final bool customer,editing;
+  final Map<String,String> initial;
+  @override State<_PartyForm> createState()=>_PartyFormState();
+}
+class _PartyFormState extends State<_PartyForm>{
+  late final Map<String,String> values=Map.of(widget.initial);
+  final form=GlobalKey<FormState>();
+  @override Widget build(BuildContext context)=>AlertDialog(
+    title:Text('${widget.editing?'Sửa':'Thêm'} ${widget.customer?'khách hàng':'nhà cung cấp'}'),
+    content:SingleChildScrollView(child:Form(key:form,child:Column(mainAxisSize:MainAxisSize.min,children:[
+      TextFormField(initialValue:values['name'],autofocus:true,textCapitalization:TextCapitalization.words,maxLength:120,decoration:const InputDecoration(labelText:'Tên *'),onChanged:(v)=>values['name']=v,validator:(v)=>v==null||v.trim().isEmpty?'Nhập tên':null),
+      TextFormField(initialValue:values['phone'],keyboardType:TextInputType.phone,maxLength:40,decoration:const InputDecoration(labelText:'Số điện thoại'),onChanged:(v)=>values['phone']=v),
+      TextFormField(initialValue:values['address'],textCapitalization:TextCapitalization.sentences,maxLength:300,decoration:const InputDecoration(labelText:'Địa chỉ (không bắt buộc)'),onChanged:(v)=>values['address']=v),
+      if(widget.initial['work']?.isNotEmpty==true)TextFormField(initialValue:values['work'],decoration:const InputDecoration(labelText:'Nơi làm việc (đã lưu trước đây)'),onChanged:(v)=>values['work']=v),
+    ]))),
+    actions:[TextButton(onPressed:()=>Navigator.pop(context),child:const Text('Hủy')),FilledButton(onPressed:(){
+      if(form.currentState?.validate()!=true)return;
+      Navigator.pop(context,values.map((k,v)=>MapEntry(k,v.trim())));
+    },child:const Text('Lưu'))],
+  );
 }

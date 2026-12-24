@@ -23,9 +23,23 @@ void main() {
       await tester.tap(find.text('Kho'));
       await tester.pumpAndSettle();
       expect(find.text('Kho hàng'), findsOneWidget);
+      expect(find.text('Bảng giá'),findsOneWidget);
+      await tester.tap(find.text('Công nợ'));
+      await tester.pumpAndSettle();
+      expect(find.text('Đăng nhập tài khoản gia đình để xem công nợ.'),findsOneWidget);
+      expect(find.byType(NavigationBar),findsOneWidget);
+      expect(tester.widget<NavigationBar>(find.byType(NavigationBar)).selectedIndex,3);
       await tester.tap(find.text('Thêm'));
       await tester.pumpAndSettle();
       expect(find.text('Quản lý & cài đặt'), findsOneWidget);
+      expect(find.text('Khách hàng & nhà cung cấp'),findsOneWidget);
+      expect(find.text('Công nợ'),findsOneWidget); // only the bottom navigation
+      expect(find.text('Bảng giá'),findsNothing);
+      await tester.tap(find.text('Cài đặt'));
+      await tester.pumpAndSettle();
+      expect(find.text('Sao lưu dữ liệu'),findsOneWidget);
+      expect(find.text('Phiếu chờ đồng bộ'),findsOneWidget);
+      expect(find.text('Sổ thiết bị cũ'),findsOneWidget);
       expect(tester.takeException(), isNull);
     });
   }

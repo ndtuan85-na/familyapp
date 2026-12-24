@@ -753,7 +753,7 @@ class FamilyApi {
   }
 
   static Future<void> master(
-      String kind, String id, Map<String, dynamic> data) async {
+      String kind, String id, Map<String, dynamic> data, {bool requireExisting=false}) async {
     if (!['products', 'customers', 'suppliers'].contains(kind))
       throw ArgumentError('Danh mục không hợp lệ');
     final name = _text(data['name'], 'Tên', max: 120);
@@ -775,6 +775,7 @@ class FamilyApi {
     final ref = _doc(kind, id);
     await db.runTransaction<bool>((tx) async {
       final old = await tx.get(ref);
+      if(requireExisting&&!old.exists)throw StateError('Đối tác đã bị xóa; tải lại danh sách.');
       if (kind == 'products' &&
           old.exists &&
           old.data()?['baseUnit'] != body['baseUnit'])

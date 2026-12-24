@@ -21,7 +21,8 @@ Widget _line(String label,int amount,{bool bold=false})=>Padding(padding:const E
 Widget _warning(String message)=>Padding(padding:const EdgeInsets.symmetric(vertical:8),child:Text(message,style:const TextStyle(color:Colors.deepOrange,fontSize:12)));
 
 class BalanceScreen extends StatefulWidget {
-  const BalanceScreen({super.key});
+  const BalanceScreen({super.key,this.embedded=false});
+  final bool embedded;
   @override State<BalanceScreen> createState()=>_BalanceScreenState();
 }
 class _BalanceScreenState extends State<BalanceScreen>{
@@ -33,11 +34,17 @@ class _BalanceScreenState extends State<BalanceScreen>{
     balances=FamilyApi.collection('balances').snapshots(includeMetadataChanges:true);
   }}
   @override Widget build(BuildContext context){
-    if(balances==null)return Scaffold(appBar:AppBar(title:const Text('Công nợ')),body:const Center(child:Text('Đăng nhập tài khoản gia đình để xem công nợ.')));
+    if(balances==null){
+      const content=Center(child:Text('Đăng nhập tài khoản gia đình để xem công nợ.'));
+      return widget.embedded?content:Scaffold(appBar:AppBar(title:const Text('Công nợ')),body:content);
+    }
     final customer=tab==0, prefix=customer?'customer_':'supplier_';
-    return Scaffold(appBar:AppBar(title:const Text('Công nợ & thanh toán'),actions:[
-      IconButton(tooltip:'Lịch sử thu/trả',icon:const Icon(Icons.receipt_long_outlined),onPressed:()=>Navigator.push(context,MaterialPageRoute(builder:(_)=>const ReceiptHistoryScreen())))
-    ]),body:Column(children:[
+    void history()=>Navigator.push(context,MaterialPageRoute(builder:(_)=>const ReceiptHistoryScreen()));
+    final content=Column(children:[
+      if(widget.embedded)Padding(padding:const EdgeInsets.fromLTRB(12,4,4,0),child:Row(children:[
+        Expanded(child:Text('Công nợ & thanh toán',style:Theme.of(context).textTheme.titleLarge?.copyWith(fontWeight:FontWeight.w800))),
+        IconButton(tooltip:'Lịch sử thu/trả',icon:const Icon(Icons.receipt_long_outlined),onPressed:history),
+      ])),
       Padding(padding:const EdgeInsets.all(12),child:SegmentedButton<int>(segments:const [
         ButtonSegment(value:0,label:Text('Phải thu khách')),ButtonSegment(value:1,label:Text('Phải trả NCC'))
       ],selected:{tab},onSelectionChanged:(s)=>setState(()=>tab=s.first))),
@@ -77,7 +84,10 @@ class _BalanceScreenState extends State<BalanceScreen>{
           ]);
         });
       })),
-    ]));
+    ]);
+    return widget.embedded?content:Scaffold(appBar:AppBar(title:const Text('Công nợ & thanh toán'),actions:[
+      IconButton(tooltip:'Lịch sử thu/trả',icon:const Icon(Icons.receipt_long_outlined),onPressed:history)
+    ]),body:content);
   }
 }
 
