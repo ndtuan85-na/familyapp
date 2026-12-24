@@ -13,10 +13,13 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('Nhập hàng'), findsOneWidget);
       expect(find.text('Bán hàng'), findsOneWidget);
+      expect(tester.getCenter(find.text('Nhập hàng')).dx, lessThan(tester.getCenter(find.text('Bán hàng')).dx));
       expect(tester.takeException(), isNull);
       await tester.tap(find.text('Phiếu'));
       await tester.pumpAndSettle();
-      expect(find.text('Phiếu chờ nhập'), findsOneWidget);
+      expect(find.text('Phiếu nhập'), findsOneWidget);
+      expect(tester.getCenter(find.text('Nhập hàng')).dx, lessThan(tester.getCenter(find.text('Bán hàng')).dx));
+      expect(tester.getCenter(find.text('Phiếu nhập')).dy, lessThan(tester.getCenter(find.text('Đơn bán & giao hàng')).dy));
       await tester.tap(find.text('Kho'));
       await tester.pumpAndSettle();
       expect(find.text('Kho hàng'), findsOneWidget);

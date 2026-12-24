@@ -21,8 +21,7 @@ String _date(DateTime? d) => d == null ? '' : DateFormat('dd/MM/yyyy HH:mm').for
 DateTime? _timestamp(dynamic x) => x is Timestamp ? x.toDate().toLocal() : x is String ? DateTime.tryParse(x)?.toLocal() : null;
 
 class SalesDeliveryScreen extends StatefulWidget {
-  const SalesDeliveryScreen({super.key, this.onPurchase, this.initialFilter = SaleFilter.pending});
-  final VoidCallback? onPurchase;
+  const SalesDeliveryScreen({super.key, this.initialFilter = SaleFilter.pending});
   final SaleFilter initialFilter;
   @override
   State<SalesDeliveryScreen> createState() => _SalesDeliveryScreenState();
@@ -162,8 +161,6 @@ class _SalesDeliveryScreenState extends State<SalesDeliveryScreen> {
     }
     return Scaffold(
       appBar: AppBar(title: const Text('Đơn bán & giao hàng'), actions: [
-        if (widget.onPurchase != null)
-          IconButton(tooltip: 'Phiếu nhập', onPressed: busy.isEmpty ? widget.onPurchase : null, icon: const Icon(Icons.move_to_inbox_outlined)),
         IconButton(tooltip: 'Phiếu chờ đồng bộ', icon: const Icon(Icons.cloud_upload_outlined),
           onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const PendingSyncScreen()))),
       ]),

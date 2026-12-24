@@ -50,7 +50,7 @@ class _HomeState extends State<HomeScreen> {
   @override Widget build(BuildContext context) {
     final pages = [_dashboard(), _products(), _customers(), _transactions(), const DeliveryPlannerScreen()];
     return Scaffold(
-      appBar: AppBar(title: Row(children: [const BrandLogo(size: 38), const SizedBox(width: 9), const Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [Text('TÂM AN'), Text('Hải sản gia đình · v0.1.10', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w500, color: Color(0xff71817c)))])]), actions: [IconButton(tooltip: 'Đồng bộ', onPressed: () async {
+      appBar: AppBar(title: Row(children: [const BrandLogo(size: 38), const SizedBox(width: 9), const Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [Text('TÂM AN'), Text('Hải sản gia đình · v0.1.11', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w500, color: Color(0xff71817c)))])]), actions: [IconButton(tooltip: 'Đồng bộ', onPressed: () async {
         try { final count = await CloudSync.instance.sync(); if (context.mounted) _message('Đã đồng bộ $count bản ghi.'); }
         catch (e) { if (context.mounted) _message('Lỗi đồng bộ: $e'); }
       }, icon: const Icon(Icons.sync)), const InboxButton(), IconButton(tooltip: 'Tài khoản', onPressed: _account, icon: const Icon(Icons.account_circle_outlined))]),
@@ -58,7 +58,7 @@ class _HomeState extends State<HomeScreen> {
       floatingActionButton: FloatingActionButton.extended(
         onPressed: () {
           if (tab == 0) {
-            Navigator.push(context, MaterialPageRoute(builder: (_) => const BookkeepingScreen()));
+            Navigator.push(context, MaterialPageRoute(builder: (_) => const BookkeepingScreen(initialKind: 'sale')));
           } else if (tab == 1) {
             openMasterData(0);
           } else if (tab == 2) {
@@ -109,14 +109,16 @@ class _HomeState extends State<HomeScreen> {
                 crossAxisSpacing: 8,
                 childAspectRatio: columns == 2 ? 2.35 : 2.7,
                 children: [
+                  _onlineAction('Nhập hàng', Icons.call_received, () => Navigator.push(context, MaterialPageRoute(builder: (_) => const BookkeepingScreen(initialKind: 'purchase'))), primary: true),
+                  _onlineAction('Bán hàng', Icons.call_made, () => Navigator.push(context, MaterialPageRoute(builder: (_) => const BookkeepingScreen(initialKind: 'sale'))), primary: true),
+                  _onlineAction('Phiếu nhập', Icons.move_to_inbox_outlined, () => Navigator.push(context, MaterialPageRoute(builder: (_) => const OrderManagementScreen(initialKind: 'purchase')))),
+                  _onlineAction('Đơn bán & giao hàng', Icons.local_shipping_outlined, () => Navigator.push(context, MaterialPageRoute(builder: (_) => const OrderManagementScreen(initialKind: 'sale')))),
                   _onlineAction('Hải sản', Icons.set_meal_outlined, () => openMasterData(0)),
                   _onlineAction('Khách hàng', Icons.people_outline, () => openMasterData(1)),
                   _onlineAction('Nhà cung cấp', Icons.storefront_outlined, () => openMasterData(2)),
                   _onlineAction('Công nợ & thu/trả', Icons.account_balance_wallet_outlined, () => Navigator.push(context, MaterialPageRoute(builder: (_) => const BalanceScreen()))),
-                  _onlineAction('Theo dõi phiếu nhập/xuất', Icons.fact_check_outlined, () => Navigator.push(context, MaterialPageRoute(builder: (_) => const OrderManagementScreen()))),
                   _onlineAction('Chi phí & lợi nhuận', Icons.query_stats_outlined, () => Navigator.push(context, MaterialPageRoute(builder: (_) => const ExpenseManagementScreen()))),
                   _onlineAction('Phiếu chờ đồng bộ', Icons.cloud_upload_outlined, () => Navigator.push(context, MaterialPageRoute(builder: (_) => const PendingSyncScreen()))),
-                  _onlineAction('Lập phiếu nhập/bán', Icons.add_shopping_cart, () => Navigator.push(context, MaterialPageRoute(builder: (_) => const BookkeepingScreen())), primary: true),
                 ],
               );
             }),

@@ -11,16 +11,16 @@ DateTime? _orderTime(dynamic value) =>
     value is Timestamp ? value.toDate().toLocal() : null;
 
 class OrderManagementScreen extends StatefulWidget {
-  const OrderManagementScreen({super.key, this.initialKind = 'purchase'});
+  const OrderManagementScreen({super.key, required this.initialKind});
   final String initialKind;
   @override
   State<OrderManagementScreen> createState() => _OrderManagementScreenState();
 }
 
 class _OrderManagementScreenState extends State<OrderManagementScreen> {
-  late String kind = widget.initialKind == 'sale' ? 'sale' : 'purchase';
-  late String status = kind == 'sale' ? 'pending' : 'all';
-  String dateMode = 'today';
+  late final String kind = widget.initialKind == 'sale' ? 'sale' : 'purchase';
+  String status = 'pending';
+  String dateMode = 'all';
   DateTime dateFrom = DateUtils.dateOnly(DateTime.now());
   DateTime dateTo = DateUtils.dateOnly(DateTime.now());
   final Set<String> busyIds = {};
@@ -37,6 +37,7 @@ class _OrderManagementScreenState extends State<OrderManagementScreen> {
     );
     if (picked == null || !mounted) return;
     setState(() {
+      selectedIds.clear();
       final day = DateUtils.dateOnly(picked);
       if (dateMode == 'day') {
         dateFrom = day;
@@ -313,33 +314,11 @@ class _OrderManagementScreenState extends State<OrderManagementScreen> {
               child: Text('Đăng nhập tài khoản gia đình để xem phiếu.')));
     }
     if (kind == 'sale') {
-      return SalesDeliveryScreen(onPurchase: () => setState(() {
-        kind = 'purchase'; status = 'all'; selectedIds.clear();
-      }));
+      return const SalesDeliveryScreen();
     }
     return Scaffold(
-      appBar: AppBar(title: const Text('Theo dõi phiếu nhập')),
+      appBar: AppBar(title: const Text('Phiếu nhập')),
       body: Column(children: [
-        Padding(
-            padding: const EdgeInsets.fromLTRB(12, 8, 12, 4),
-            child: SegmentedButton<String>(
-              segments: const [
-                ButtonSegment(
-                    value: 'purchase',
-                    icon: Icon(Icons.move_to_inbox_outlined),
-                    label: Text('Nhập hàng')),
-                ButtonSegment(
-                    value: 'sale',
-                    icon: Icon(Icons.local_shipping_outlined),
-                    label: Text('Xuất hàng')),
-              ],
-              selected: {kind},
-              onSelectionChanged: (v) => setState(() {
-                kind = v.first;
-                status = kind == 'sale' ? 'pending' : 'all';
-                selectedIds.clear();
-              }),
-            )),
         Card(
           margin: const EdgeInsets.fromLTRB(12, 2, 12, 6),
           child: Padding(
@@ -351,9 +330,17 @@ class _OrderManagementScreenState extends State<OrderManagementScreen> {
               const SizedBox(height: 4),
               Wrap(spacing: 8, runSpacing: 4, children: [
                 ChoiceChip(
+                  label: const Text('Mọi ngày'),
+                  selected: dateMode == 'all',
+                  onSelected: (_) => setState(() {
+                    dateMode = 'all'; selectedIds.clear();
+                  }),
+                ),
+                ChoiceChip(
                   label: const Text('Hôm nay'),
                   selected: dateMode == 'today',
                   onSelected: (_) => setState(() {
+                    selectedIds.clear();
                     dateMode = 'today';
                     dateFrom = DateUtils.dateOnly(DateTime.now());
                     dateTo = dateFrom;
@@ -363,6 +350,7 @@ class _OrderManagementScreenState extends State<OrderManagementScreen> {
                   label: const Text('Một ngày'),
                   selected: dateMode == 'day',
                   onSelected: (_) => setState(() {
+                    selectedIds.clear();
                     dateMode = 'day';
                     dateTo = dateFrom;
                   }),
@@ -370,10 +358,10 @@ class _OrderManagementScreenState extends State<OrderManagementScreen> {
                 ChoiceChip(
                   label: const Text('Khoảng ngày'),
                   selected: dateMode == 'range',
-                  onSelected: (_) => setState(() => dateMode = 'range'),
+                  onSelected: (_) => setState(() { dateMode = 'range'; selectedIds.clear(); }),
                 ),
               ]),
-              if (dateMode != 'today')
+              if (dateMode == 'day' || dateMode == 'range')
                 Wrap(spacing: 8, children: [
                   OutlinedButton.icon(
                     onPressed: () => _pickDate(end: false),
@@ -398,7 +386,7 @@ class _OrderManagementScreenState extends State<OrderManagementScreen> {
           Padding(
               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
               child: Wrap(spacing: 6, runSpacing: 4, children: [
-                for (final item in const {'all':'Tất cả','pending':'Chờ xác nhận','confirmed':'Đã xác nhận','cancelled':'Đã hủy'}.entries)
+                for (final item in const {'pending':'Chờ xác nhận','confirmed':'Đã xác nhận','cancelled':'Đã hủy','all':'Tất cả'}.entries)
                   ChoiceChip(label: Text(item.value), selected: status == item.key,
                     onSelected: (_) => setState(() { status = item.key; selectedIds.clear(); })),
               ])),
@@ -425,6 +413,7 @@ class _OrderManagementScreenState extends State<OrderManagementScreen> {
               if (kind == 'sale' && rowStatus != 'pending') return false;
               if (kind == 'purchase' && status != 'all' && rowStatus != status)
                 return false;
+              if (dateMode == 'all') return true;
               // Use creation time for day/range reporting. Legacy rows without
               // createdAt fall back to their scheduled receive/delivery time.
               final when = _orderTime(row['createdAt']) ??
@@ -450,7 +439,7 @@ class _OrderManagementScreenState extends State<OrderManagementScreen> {
               return Center(
                   child: Text(kind == 'sale'
                       ? 'Không có đơn chưa giao trong ngày/khoảng ngày này.'
-                      : 'Không có phiếu nhập trong ngày/khoảng ngày này.'));
+                      : 'Không có phiếu nhập phù hợp.'));
             // Group the filtered orders by customer/supplier so the first
             // screen is easy to scan; each party can then expand their orders.
             final groups =

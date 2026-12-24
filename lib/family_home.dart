@@ -148,19 +148,19 @@ class _FamilyHomeScreenState extends State<FamilyHomeScreen> with WidgetsBinding
         householdId: sync.householdId!, onOpen: () => _open(const PendingSyncScreen()), onRefresh: _refresh, refreshing: refreshing),
       const SizedBox(height: 12),
       _OverviewData(key: ValueKey('overview-${sync.currentUser!.uid}-${sync.householdId}'), householdId: sync.householdId!,
-        onOrders: () => _open(const OrderManagementScreen()), onSales: () => _open(const OrderManagementScreen(initialKind: 'sale')), onBalances: () => _open(const BalanceScreen()), onStock: () => setState(() => tab = 2)),
+        onOrders: () => _open(const OrderManagementScreen(initialKind: 'purchase')), onSales: () => _open(const OrderManagementScreen(initialKind: 'sale')), onBalances: () => _open(const BalanceScreen()), onStock: () => setState(() => tab = 2)),
     ],
     const SizedBox(height: 18),
     _heading('Quản lý'),
+    _tile('Phiếu nhập', 'Kiểm tra trước khi xác nhận tăng tồn', Icons.move_to_inbox_outlined, const OrderManagementScreen(initialKind: 'purchase')),
     _tile('Đơn bán & giao hàng', 'Chưa giao, đã giao, quá hẹn · xuất danh sách', Icons.local_shipping_outlined, const OrderManagementScreen(initialKind: 'sale')),
-    _tile('Phiếu nhập', 'Xác nhận hàng về kho', Icons.receipt_long_outlined, const OrderManagementScreen()),
     _tile('Công nợ & thu trả', 'Khách hàng, nhà cung cấp', Icons.account_balance_wallet_outlined, const BalanceScreen()),
     _tile('Chi phí & lợi nhuận', 'Báo cáo theo kỳ', Icons.query_stats, const ExpenseManagementScreen()),
   ]);
 
   Widget _orders() => Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
     _heading('Nhập và bán hàng'), _quickActions(), const SizedBox(height: 18),
-    _tile('Phiếu chờ nhập', 'Kiểm tra trước khi xác nhận tăng tồn', Icons.move_to_inbox_outlined, const OrderManagementScreen()),
+    _tile('Phiếu nhập', 'Kiểm tra trước khi xác nhận tăng tồn', Icons.move_to_inbox_outlined, const OrderManagementScreen(initialKind: 'purchase')),
     _tile('Đơn bán & giao hàng', 'Chưa giao, đã giao, quá hẹn · xuất danh sách', Icons.local_shipping_outlined, const OrderManagementScreen(initialKind: 'sale')),
     _tile('Lịch hẹn riêng', 'Nhắc hẹn cho khách, không thay thế đơn bán', Icons.calendar_month_outlined, const DeliveryPlannerScreen()),
     _tile('Sổ chứng từ / hoàn hàng', 'Lịch sử nhập xuất, trả hàng', Icons.receipt_long_outlined, const LedgerScreen()),
@@ -202,7 +202,7 @@ class _FamilyHomeScreenState extends State<FamilyHomeScreen> with WidgetsBinding
         actions: [TextButton(onPressed: () => Navigator.pop(context), child: const Text('Đóng'))],
       )),
     )),
-    const Padding(padding: EdgeInsets.all(12), child: Text('FamilyApp v0.1.10', textAlign: TextAlign.center, style: TextStyle(color: Colors.grey))),
+    const Padding(padding: EdgeInsets.all(12), child: Text('FamilyApp v0.1.11', textAlign: TextAlign.center, style: TextStyle(color: Colors.grey))),
   ]);
 
   @override
@@ -215,7 +215,7 @@ class _FamilyHomeScreenState extends State<FamilyHomeScreen> with WidgetsBinding
           BrandLogo(size: 40), SizedBox(width: 8),
           Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
             Text('TÂM AN', style: TextStyle(fontSize: 19, letterSpacing: 1, fontWeight: FontWeight.w800)),
-            Text('Hải sản gia đình · v0.1.10', style: TextStyle(fontSize: 11, color: Color(0xff6b817c)), overflow: TextOverflow.ellipsis),
+            Text('Hải sản gia đình · v0.1.11', style: TextStyle(fontSize: 11, color: Color(0xff6b817c)), overflow: TextOverflow.ellipsis),
           ])),
         ]),
         actions: [
@@ -409,16 +409,16 @@ class _OverviewDataState extends State<_OverviewData> {
       final unknown = data.metadata.isFromCache && data.docs.isEmpty;
       return Column(children: [
         Card(child: ListTile(
+          leading: _iconBox(Icons.move_to_inbox_outlined),
+          title: const Text('Phiếu nhập', style: TextStyle(fontWeight: FontWeight.w700)),
+          subtitle: Text(unknown ? 'Chưa có số liệu máy chủ' : '$purchase phiếu chờ xác nhận${data.metadata.isFromCache ? ' · dữ liệu đệm' : ''}'),
+          trailing: const Icon(Icons.chevron_right), onTap: widget.onOrders,
+        )),
+        Card(child: ListTile(
           leading: _iconBox(Icons.local_shipping_outlined),
           title: const Text('Đơn bán & giao hàng', style: TextStyle(fontWeight:FontWeight.w800)),
           subtitle: Text(unknown ? 'Chưa có số liệu máy chủ' : '$sale chưa giao · $overdue quá hẹn · $delivered đã giao hôm nay${data.metadata.isFromCache ? ' · dữ liệu đệm' : ''}'),
           trailing: const Icon(Icons.chevron_right), onTap: widget.onSales,
-        )),
-        Card(child: ListTile(
-          leading: _iconBox(Icons.fact_check_outlined),
-          title: const Text('Phiếu nhập chờ xác nhận', style: TextStyle(fontWeight: FontWeight.w700)),
-          subtitle: Text(unknown ? 'Chưa có số liệu máy chủ' : '$purchase phiếu nhập${data.metadata.isFromCache ? ' · dữ liệu đệm' : ''}'),
-          trailing: const Icon(Icons.chevron_right), onTap: widget.onOrders,
         )),
       ]);
     }),

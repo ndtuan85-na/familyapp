@@ -30,6 +30,43 @@ class SaleWorkflowContract(unittest.TestCase):
         self.assertIn("SaleFilter.delivered => delivered", REPORT)
         self.assertIn("salesCsv(rows", DELIVERY)
 
+    def test_create_route_has_fixed_kind_and_no_second_menu(self):
+        form = CREATE.split("class _BookkeepingState", 1)[1].split("class CloudAccessRequiredScreen", 1)[0]
+        self.assertIn("required this.initialKind", CREATE)
+        self.assertIn("late final String kind = widget.initialKind", form)
+        self.assertNotIn("SegmentedButton", form)
+        self.assertNotIn("OrderManagementScreen(", form)
+        self.assertIn("kind == 'purchase' ? 'Nhập hàng' : 'Bán hàng'", form)
+
+    def test_every_entry_point_selects_explicit_kind_and_order(self):
+        home = (ROOT / "lib/family_home.dart").read_text()
+        legacy = (ROOT / "lib/screens.dart").read_text()
+        for source in (home, legacy, CREATE):
+            self.assertNotIn("BookkeepingScreen()", source)
+            self.assertNotIn("OrderManagementScreen()", source)
+        actions = home.split("Widget _quickActions()", 1)[1].split("Widget _overview()", 1)[0]
+        self.assertLess(actions.index("'Nhập hàng'"), actions.index("'Bán hàng'"))
+        overview = home.split("Widget _overview()", 1)[1].split("Widget _orders()", 1)[0]
+        orders = home.split("Widget _orders()", 1)[1].split("Widget _inventory()", 1)[0]
+        for section in (overview, orders):
+            self.assertLess(section.index("_tile('Phiếu nhập'"), section.index("_tile('Đơn bán & giao hàng'"))
+        dashboard = home.split("class _OverviewDataState", 1)[1]
+        self.assertLess(dashboard.index("Text('Phiếu nhập'"), dashboard.index("Text('Đơn bán & giao hàng'"))
+        cloud = CREATE.split("class CloudDataScreen", 1)[1]
+        for source in (cloud, legacy):
+            self.assertLess(source.index("BookkeepingScreen(initialKind: 'purchase')"), source.rindex("BookkeepingScreen(initialKind: 'sale')"))
+            self.assertLess(source.index("OrderManagementScreen(initialKind: 'purchase')"), source.index("OrderManagementScreen(initialKind: 'sale')"))
+
+    def test_separate_management_and_all_pending_days(self):
+        manage = (ROOT / "lib/order_management_screen.dart").read_text()
+        self.assertIn("late final String kind", manage)
+        self.assertIn("return const SalesDeliveryScreen();", manage)
+        self.assertNotIn("SegmentedButton", manage)
+        self.assertNotIn("onPurchase", DELIVERY)
+        self.assertIn("String status = 'pending';", manage)
+        self.assertIn("String dateMode = 'all';", manage)
+        self.assertIn("if (dateMode == 'all') return true;", manage)
+
     def test_existing_status_contract(self):
         self.assertIn("'status': 'pending'", API)
         self.assertIn("'status': 'confirmed'", API)

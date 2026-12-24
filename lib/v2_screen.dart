@@ -16,14 +16,14 @@ import 'store.dart';
 import 'order_amount.dart';
 
 class BookkeepingScreen extends StatefulWidget {
-  const BookkeepingScreen({super.key, this.initialKind = 'sale'});
+  const BookkeepingScreen({super.key, required this.initialKind});
   final String initialKind;
   @override
   State<BookkeepingScreen> createState() => _BookkeepingState();
 }
 
 class _BookkeepingState extends State<BookkeepingScreen> {
-  late String kind = widget.initialKind == 'purchase' ? 'purchase' : 'sale';
+  late final String kind = widget.initialKind == 'purchase' ? 'purchase' : 'sale';
   bool showAdjustments = false;
   bool showDeliveryNote = false;
   final deliveryNote = TextEditingController();
@@ -304,7 +304,7 @@ class _BookkeepingState extends State<BookkeepingScreen> {
       } catch (_) {
         // Preserve the original error when local storage cannot be read.
       }
-      var detail = 'v0.1.10 · $e';
+      var detail = 'v0.1.11 · $e';
       if (detail.contains('not-found') || detail.contains('NOT_FOUND')) {
         detail =
             'Không tìm thấy dữ liệu cần thiết. Kiểm tra lại danh mục và khách hàng/nhà cung cấp.';
@@ -529,38 +529,10 @@ class _BookkeepingState extends State<BookkeepingScreen> {
     final paymentInvalid =
         remaining < 0 || (kind == 'sale' && discountAmount > goodsTotal);
     return Scaffold(
-        appBar: AppBar(title: Text(kind == 'purchase' ? 'Tạo phiếu nhập' : 'Tạo đơn bán')),
-        body: SafeArea(top: false, bottom: false, child: AbsorbPointer(absorbing: busy, child: ListView(padding: const EdgeInsets.all(16), children: [
-          if (kind == 'purchase') Align(
-              alignment: Alignment.centerRight,
-              child: TextButton.icon(
-                  onPressed: () => Navigator.push(
-                      context,
-                      MaterialPageRoute(
-                          builder: (_) => OrderManagementScreen(initialKind: kind))),
-                  icon: const Icon(Icons.list_alt),
-                  label: const Text('Danh sách phiếu'))),
-          SegmentedButton<String>(
-              segments: const [
-                ButtonSegment(value: 'sale', label: Text('Bán hàng')),
-                ButtonSegment(value: 'purchase', label: Text('Nhập hàng'))
-              ],
-              selected: {
-                kind
-              },
-              onSelectionChanged: (v) => setState(() {
-                    if (kind == v.first) return;
-                    kind = v.first;
-                    for (final line in lines) {
-                      line.product = null;
-                      line.productData = null;
-                    }
-                    partyId = null;
-                    newCustomer = null;
-                    showAdjustments = false;
-                    showDeliveryNote = false;
-                  })),
-          const SizedBox(height: 12),
+        appBar: AppBar(title: Text(kind == 'purchase' ? 'Nhập hàng' : 'Bán hàng')),
+        body: SafeArea(top: false, bottom: false, child: Center(child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 752),
+          child: AbsorbPointer(absorbing: busy, child: ListView(padding: const EdgeInsets.all(16), children: [
           StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
               stream: kind == 'sale' ? _customersStream : _suppliersStream,
               builder: (ctx, s) {
@@ -628,7 +600,7 @@ class _BookkeepingState extends State<BookkeepingScreen> {
               child: ListTile(
                   leading: const Icon(Icons.event_available_outlined),
                   title: Text(
-                      'Dự kiến ${kind == 'purchase' ? 'nhập' : 'xuất'} hàng'),
+                      kind == 'purchase' ? 'Dự kiến nhập hàng' : 'Hẹn giao hàng'),
                   subtitle: Text(
                       DateFormat('dd/MM/yyyy · HH:mm').format(scheduledAt)),
                   trailing: const Icon(Icons.edit_calendar_outlined),
@@ -884,10 +856,12 @@ class _BookkeepingState extends State<BookkeepingScreen> {
           if (_draftError() != null)
             Text(_draftError()!, style: TextStyle(color: Theme.of(context).colorScheme.error, fontSize: 12)),
           const SizedBox(height: 16),
-        ]))),
+        ]))))),
         bottomNavigationBar: SafeArea(
           top: false,
-          child: Padding(
+          child: Align(alignment: Alignment.topCenter, heightFactor: 1, child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 752),
+            child: Padding(
             padding: const EdgeInsets.fromLTRB(16, 8, 16, 10),
             child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
               Row(children: [
@@ -901,7 +875,7 @@ class _BookkeepingState extends State<BookkeepingScreen> {
                 label: Text(busy ? 'Đang lưu…' : kind == 'purchase' ? 'Lưu phiếu nhập' : 'Lưu đơn hàng'),
               ),
             ]),
-          ),
+          ))),
         ));
   }
 
@@ -1140,12 +1114,25 @@ class CloudDataScreen extends StatelessWidget {
               padding: const EdgeInsets.all(8),
               child: Wrap(spacing: 8, runSpacing: 8, children: [
                 FilledButton.icon(
-                    icon: const Icon(Icons.add),
-                    label: const Text('Tạo phiếu nhiều dòng'),
-                    onPressed: () => Navigator.push(
-                        context,
-                        MaterialPageRoute(
-                            builder: (_) => const BookkeepingScreen()))),
+                    icon: const Icon(Icons.call_received),
+                    label: const Text('Nhập hàng'),
+                    onPressed: () => Navigator.push(context, MaterialPageRoute(
+                        builder: (_) => const BookkeepingScreen(initialKind: 'purchase')))),
+                FilledButton.icon(
+                    icon: const Icon(Icons.call_made),
+                    label: const Text('Bán hàng'),
+                    onPressed: () => Navigator.push(context, MaterialPageRoute(
+                        builder: (_) => const BookkeepingScreen(initialKind: 'sale')))),
+                OutlinedButton.icon(
+                    icon: const Icon(Icons.move_to_inbox_outlined),
+                    label: const Text('Phiếu nhập'),
+                    onPressed: () => Navigator.push(context, MaterialPageRoute(
+                        builder: (_) => const OrderManagementScreen(initialKind: 'purchase')))),
+                OutlinedButton.icon(
+                    icon: const Icon(Icons.local_shipping_outlined),
+                    label: const Text('Đơn bán & giao hàng'),
+                    onPressed: () => Navigator.push(context, MaterialPageRoute(
+                        builder: (_) => const OrderManagementScreen(initialKind: 'sale')))),
                 OutlinedButton.icon(
                     icon: const Icon(Icons.people_alt_outlined),
                     label: const Text('Khách hàng & nhà cung cấp'),
@@ -1167,13 +1154,6 @@ class CloudDataScreen extends StatelessWidget {
                         context,
                         MaterialPageRoute(
                             builder: (_) => const LedgerScreen()))),
-                OutlinedButton.icon(
-                    icon: const Icon(Icons.fact_check_outlined),
-                    label: const Text('Theo dõi phiếu nhập/xuất'),
-                    onPressed: () => Navigator.push(
-                        context,
-                        MaterialPageRoute(
-                            builder: (_) => const OrderManagementScreen()))),
                 OutlinedButton.icon(
                     icon: const Icon(Icons.price_change_outlined),
                     label: const Text('Bảng giá'),
