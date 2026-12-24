@@ -13,6 +13,7 @@ import 'balance_screen.dart';
 import 'order_management_screen.dart';
 import 'package:intl/intl.dart';
 import 'store.dart';
+import 'order_amount.dart';
 
 class BookkeepingScreen extends StatefulWidget {
   const BookkeepingScreen({super.key});
@@ -222,9 +223,9 @@ class _BookkeepingState extends State<BookkeepingScreen> {
           'newCounterparty': newCustomer,
         },
         'lines': data,
-        'paidVnd': int.parse(paid.text),
-        'feeVnd': int.parse(fee.text),
-        'discountVnd': int.parse(discount.text),
+        'paidVnd': parseOrderAmount(paid.text, 'Số tiền đã trả'),
+        'feeVnd': kind == 'purchase' ? parseOrderAmount(fee.text, 'Chi phí thu mua') : 0,
+        'discountVnd': kind == 'sale' ? parseOrderAmount(discount.text, 'Giảm giá') : 0,
         'scheduledAt': scheduledAt.toIso8601String(),
       };
       final synced = await CloudSync.instance
@@ -233,7 +234,8 @@ class _BookkeepingState extends State<BookkeepingScreen> {
           ? 'Đã đồng bộ phiếu chờ ${kind == 'purchase' ? 'nhập' : 'xuất'}: $operationKey'
           : 'Đã lưu phiếu trên thiết bị. Sẽ tự đồng bộ khi có mạng; mã $operationKey.');
       if (mounted) Navigator.pop(context);
-    } catch (e) {
+    } catch (e, stack) {
+      debugPrint('FamilyApp save [$operationKey]: $e\n$stack');
       try {
         final found = await FamilyApi.collection('orders')
             .doc(operationKey)
@@ -256,7 +258,7 @@ class _BookkeepingState extends State<BookkeepingScreen> {
       } catch (_) {
         // Preserve the original error when local storage cannot be read.
       }
-      var detail = 'v0.1.2 · $e';
+      var detail = 'v0.1.3 · $e';
       if (detail.contains('not-found') || detail.contains('NOT_FOUND')) {
         detail =
             'Không tìm thấy dữ liệu cần thiết. Kiểm tra lại danh mục và khách hàng/nhà cung cấp.';
@@ -378,8 +380,13 @@ class _BookkeepingState extends State<BookkeepingScreen> {
         DateTime(date.year, date.month, date.day, time.hour, time.minute));
   }
 
-  int _amountValue(TextEditingController controller) =>
-      int.tryParse(controller.text.replaceAll(RegExp(r'[^0-9]'), '')) ?? 0;
+  int _amountValue(TextEditingController controller) {
+    try {
+      return parseOrderAmount(controller.text, 'Số tiền');
+    } on StateError {
+      return 0;
+    }
+  }
 
   int _estimatedGross() => lines.fold<int>(0, (total, line) {
         final quantity =
