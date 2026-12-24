@@ -267,10 +267,55 @@ class CloudSync {
     return queueAndSync(type, {'orderId': orderId}, id: '${type}_$orderId');
   }
 
-  Future<int> sync() async {
+  /// A definite stock rejection is not a posted receipt. Never discard a
+  /// timeout/unknown outcome or any existing sale document.
+  Future<void> discardStockRejectedOperation(String operationId) async {
+    final user=_authUser, hid=householdId;
+    if(user==null||hid==null)throw StateError('Hãy đăng nhập.');
+    _enqueuing++;
+    try {
+      await _activeSync;
+      if(_authUser?.uid!=user.uid||householdId!=hid)throw StateError('Phiên đăng nhập đã thay đổi.');
+      final pending=await Store.instance.pendingOperations(uid:user.uid,householdId:hid);
+      final op=pending.firstWhere((p)=>p.id==operationId,orElse:()=>throw StateError('Thao tác không còn chờ đồng bộ.'));
+      final create=op.type=='createOrder'&&op.payload['kind']=='sale';
+      final confirm=op.type=='confirmOrder';
+      if((!create&&!confirm)||!(op.lastError??'').contains('SALE_STOCK_LIMIT:'))throw StateError('Không thể bỏ thao tác chưa rõ kết quả.');
+      final orderId=create?'${op.payload['idempotencyKey']}':'${op.payload['orderId']}';
+      final snap=await FirebaseFirestore.instance.collection('households').doc(hid).collection('orders').doc(orderId).get(const GetOptions(source:Source.server)).timeout(_writeTimeout);
+      if(_authUser?.uid!=user.uid||householdId!=hid)throw StateError('Phiên đăng nhập đã thay đổi.');
+      if(create?snap.exists:(!snap.exists||snap.data()?['kind']!='sale'||snap.data()?['status']!='pending')) {
+        throw StateError('Trạng thái máy chủ đã thay đổi. Hãy đồng bộ lại, không bỏ thao tác.');
+      }
+      await Store.instance.completeOperation(op.id);
+    } finally {_enqueuing--;}
+    await sync();
+  }
+
+  /// Do not discard real money transfers. This only removes a definitively
+  /// rejected local request after explicit user confirmation and server check.
+  Future<void> discardSettlementRejectedOperation(String operationId) async {
+    final user=_authUser,hid=householdId;
+    if(user==null||hid==null)throw StateError('Hãy đăng nhập.');
+    _enqueuing++;
+    try{
+      await _activeSync;
+      if(_authUser?.uid!=user.uid||householdId!=hid)throw StateError('Phiên đăng nhập đã thay đổi.');
+      final pending=await Store.instance.pendingOperations(uid:user.uid,householdId:hid);
+      final op=pending.firstWhere((p)=>p.id==operationId,orElse:()=>throw StateError('Phiếu không còn chờ đồng bộ.'));
+      if(op.type!='settlement'||!(op.lastError??'').contains('SETTLEMENT_LIMIT:'))throw StateError('Không thể bỏ phiếu chưa rõ kết quả.');
+      final snap=await FirebaseFirestore.instance.collection('households').doc(hid).collection('documents').doc('${op.payload['idempotencyKey']}').get(const GetOptions(source:Source.server)).timeout(_writeTimeout);
+      if(_authUser?.uid!=user.uid||householdId!=hid)throw StateError('Phiên đăng nhập đã thay đổi.');
+      if(snap.exists)throw StateError('Phiếu đã tồn tại trên máy chủ. Không bỏ phiếu.');
+      await Store.instance.completeOperation(op.id);
+    }finally{_enqueuing--;}
+    await sync();
+  }
+
+  Future<int> sync({bool retryRejectedSettlement=false}) async {
     if (_activeSync != null) return _activeSync!;
     if (_enqueuing > 0) return 0;
-    final run = _drain();
+    final run = _drain(retryRejectedSettlement:retryRejectedSettlement);
     _activeSync = run;
     try {
       return await run;
@@ -279,7 +324,7 @@ class CloudSync {
     }
   }
 
-  Future<int> _drain() async {
+  Future<int> _drain({required bool retryRejectedSettlement}) async {
     final user = _authUser;
     final hid = householdId;
     if (!ready || user == null || hid == null || syncing) return 0;
@@ -317,6 +362,10 @@ class CloudSync {
           .pendingOperations(uid: user.uid, householdId: hid);
       for (final operation in pending) {
         if (_authUser?.uid != user.uid || householdId != hid) break;
+        if(operation.type=='settlement'&&(operation.lastError??'').contains('SETTLEMENT_LIMIT:')&&!retryRejectedSettlement){
+          lastSyncError='Phiếu thu/trả cần đối soát thủ công: ${operation.lastError}';
+          break;
+        }
         try {
           final payload = operation.payload;
           switch (operation.type) {

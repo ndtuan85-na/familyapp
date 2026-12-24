@@ -152,7 +152,7 @@ class _FamilyHomeScreenState extends State<FamilyHomeScreen> with WidgetsBinding
     ],
     const SizedBox(height: 18),
     _heading('Quản lý'),
-    _tile('Phiếu nhập', 'Kiểm tra trước khi xác nhận tăng tồn', Icons.move_to_inbox_outlined, const OrderManagementScreen(initialKind: 'purchase')),
+    _tile('Phiếu nhập', 'Đã nhập, sửa phiếu, trả hàng NCC', Icons.move_to_inbox_outlined, const OrderManagementScreen(initialKind: 'purchase')),
     _tile('Đơn bán & giao hàng', 'Chưa giao, đã giao, quá hẹn · xuất danh sách', Icons.local_shipping_outlined, const OrderManagementScreen(initialKind: 'sale')),
     _tile('Công nợ & thu trả', 'Khách hàng, nhà cung cấp', Icons.account_balance_wallet_outlined, const BalanceScreen()),
     _tile('Chi phí & lợi nhuận', 'Báo cáo theo kỳ', Icons.query_stats, const ExpenseManagementScreen()),
@@ -160,7 +160,7 @@ class _FamilyHomeScreenState extends State<FamilyHomeScreen> with WidgetsBinding
 
   Widget _orders() => Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
     _heading('Nhập và bán hàng'), _quickActions(), const SizedBox(height: 18),
-    _tile('Phiếu nhập', 'Kiểm tra trước khi xác nhận tăng tồn', Icons.move_to_inbox_outlined, const OrderManagementScreen(initialKind: 'purchase')),
+    _tile('Phiếu nhập', 'Đã nhập, sửa phiếu, trả hàng NCC', Icons.move_to_inbox_outlined, const OrderManagementScreen(initialKind: 'purchase')),
     _tile('Đơn bán & giao hàng', 'Chưa giao, đã giao, quá hẹn · xuất danh sách', Icons.local_shipping_outlined, const OrderManagementScreen(initialKind: 'sale')),
     _tile('Lịch hẹn riêng', 'Nhắc hẹn cho khách, không thay thế đơn bán', Icons.calendar_month_outlined, const DeliveryPlannerScreen()),
     _tile('Sổ chứng từ / hoàn hàng', 'Lịch sử nhập xuất, trả hàng', Icons.receipt_long_outlined, const LedgerScreen()),
@@ -202,7 +202,7 @@ class _FamilyHomeScreenState extends State<FamilyHomeScreen> with WidgetsBinding
         actions: [TextButton(onPressed: () => Navigator.pop(context), child: const Text('Đóng'))],
       )),
     )),
-    const Padding(padding: EdgeInsets.all(12), child: Text('FamilyApp v0.1.11', textAlign: TextAlign.center, style: TextStyle(color: Colors.grey))),
+    const Padding(padding: EdgeInsets.all(12), child: Text('FamilyApp v0.1.14', textAlign: TextAlign.center, style: TextStyle(color: Colors.grey))),
   ]);
 
   @override
@@ -215,7 +215,7 @@ class _FamilyHomeScreenState extends State<FamilyHomeScreen> with WidgetsBinding
           BrandLogo(size: 40), SizedBox(width: 8),
           Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
             Text('TÂM AN', style: TextStyle(fontSize: 19, letterSpacing: 1, fontWeight: FontWeight.w800)),
-            Text('Hải sản gia đình · v0.1.11', style: TextStyle(fontSize: 11, color: Color(0xff6b817c)), overflow: TextOverflow.ellipsis),
+            Text('Hải sản gia đình · v0.1.14', style: TextStyle(fontSize: 11, color: Color(0xff6b817c)), overflow: TextOverflow.ellipsis),
           ])),
         ]),
         actions: [
@@ -401,6 +401,11 @@ class _OverviewDataState extends State<_OverviewData> {
         final time = _date(row['scheduledAt']);
         return row['kind'] == 'sale' && time != null && time.isBefore(now);
       }).length;
+      final imported = data.docs.where((d) {
+        final row = d.data();
+        final at = _date(row['confirmedAt']);
+        return row['kind'] == 'purchase' && row['status'] == 'confirmed' && at != null && DateUtils.isSameDay(at,now);
+      }).length;
       final delivered = data.docs.where((d) {
         final row = d.data();
         final at = _date(row['confirmedAt']);
@@ -411,7 +416,7 @@ class _OverviewDataState extends State<_OverviewData> {
         Card(child: ListTile(
           leading: _iconBox(Icons.move_to_inbox_outlined),
           title: const Text('Phiếu nhập', style: TextStyle(fontWeight: FontWeight.w700)),
-          subtitle: Text(unknown ? 'Chưa có số liệu máy chủ' : '$purchase phiếu chờ xác nhận${data.metadata.isFromCache ? ' · dữ liệu đệm' : ''}'),
+          subtitle: Text(unknown ? 'Chưa có số liệu máy chủ' : '$imported phiếu nhập hôm nay${purchase>0 ? ' · $purchase phiếu cũ chưa ghi' : ''}${data.metadata.isFromCache ? ' · dữ liệu đệm' : ''}'),
           trailing: const Icon(Icons.chevron_right), onTap: widget.onOrders,
         )),
         Card(child: ListTile(

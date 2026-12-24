@@ -2,529 +2,289 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'package:uuid/uuid.dart';
-
 import 'cloud_sync.dart';
+import 'customer_search.dart';
+import 'debt_statement.dart';
+import 'order_amount.dart';
+import 'sales_export.dart';
+import 'store.dart';
 import 'v2_api.dart';
 
-String _money(dynamic value) =>
-    '${NumberFormat.decimalPattern('vi_VN').format((value as num?)?.toInt() ?? 0)} đ';
+typedef _Snapshot=QuerySnapshot<Map<String,dynamic>>;
+String _money(dynamic value)=>'${NumberFormat.decimalPattern('vi_VN').format(debtAmount(value))} đ';
+DateTime? _date(dynamic value)=>value is Timestamp?value.toDate().toLocal():null;
+String _time(DateTime? d)=>d==null?'Chưa rõ ngày':DateFormat('dd/MM/yyyy HH:mm').format(d);
+bool _cached(SnapshotMetadata m)=>m.isFromCache||m.hasPendingWrites;
+Widget _line(String label,int amount,{bool bold=false})=>Padding(padding:const EdgeInsets.symmetric(vertical:4),child:Row(children:[
+  Expanded(child:Text(label)),Text(_money(amount),style:TextStyle(fontWeight:bold?FontWeight.w800:FontWeight.w500))
+]));
+Widget _warning(String message)=>Padding(padding:const EdgeInsets.symmetric(vertical:8),child:Text(message,style:const TextStyle(color:Colors.deepOrange,fontSize:12)));
 
 class BalanceScreen extends StatefulWidget {
   const BalanceScreen({super.key});
-
-  @override
-  State<BalanceScreen> createState() => _BalanceScreenState();
+  @override State<BalanceScreen> createState()=>_BalanceScreenState();
 }
-
-class _BalanceScreenState extends State<BalanceScreen> {
-  int tab = 0;
-  @override
-  Widget build(BuildContext context) {
-    if (!CloudSync.instance.ready || CloudSync.instance.householdId == null) {
-      return const Scaffold(
-          body: Center(
-              child: Text('Đăng nhập tài khoản gia đình để xem công nợ.')));
-    }
-    final partyKind = tab == 0 ? 'customers' : 'suppliers';
-    final prefix = tab == 0 ? 'customer_' : 'supplier_';
-    final title = tab == 0 ? 'Khách còn nợ' : 'Còn nợ nhà cung cấp';
-    return Scaffold(
-      appBar: AppBar(
-        title: const Text('Công nợ & thanh toán'),
-        actions: [
-          IconButton(
-            tooltip: 'Lịch sử phiếu thu/trả',
-            icon: const Icon(Icons.receipt_long_outlined),
-            onPressed: () => Navigator.push(
-                context,
-                MaterialPageRoute(
-                    builder: (_) => const ReceiptHistoryScreen())),
-          ),
-        ],
-      ),
-      body: Column(children: [
-        Padding(
-            padding: const EdgeInsets.all(12),
-            child: SegmentedButton<int>(
-              segments: const [
-                ButtonSegment(value: 0, label: Text('Phải thu khách')),
-                ButtonSegment(value: 1, label: Text('Phải trả NCC'))
-              ],
-              selected: {tab},
-              onSelectionChanged: (value) => setState(() => tab = value.first),
-            )),
-        Expanded(
-            child: StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
-          stream: FamilyApi.collection(partyKind).orderBy('name').snapshots(),
-          builder: (context, parties) {
-            if (parties.hasError)
-              return Center(
-                  child: Text('Không tải được đối tác: ${parties.error}'));
-            if (!parties.hasData)
-              return const Center(child: CircularProgressIndicator());
-            return StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
-              stream: FamilyApi.collection('balances').snapshots(),
-              builder: (context, balances) {
-                if (balances.hasError)
-                  return Center(
-                      child: Text('Không tải được công nợ: ${balances.error}'));
-                if (!balances.hasData)
-                  return const Center(child: CircularProgressIndicator());
-                return StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
-                  stream: FamilyApi.collection('documents').snapshots(),
-                  builder: (context, transactions) {
-                    if (transactions.hasError)
-                      return Center(
-                          child: Text(
-                              'Không tải được sổ giao dịch: ${transactions.error}'));
-                    if (!transactions.hasData)
-                      return const Center(child: CircularProgressIndicator());
-                    final amounts = <String, int>{};
-                    var total = 0;
-                    for (final doc in balances.data!.docs) {
-                      if (!doc.id.startsWith(prefix)) continue;
-                      final id = doc.id.substring(prefix.length);
-                      final amount =
-                          (doc.data()['balanceVnd'] as num?)?.toInt() ?? 0;
-                      amounts[id] = amount;
-                      total += amount;
-                    }
-                    final purchaseTotals = <String, int>{},
-                        saleTotals = <String, int>{};
-                    final paidTotals = <String, int>{},
-                        receivedTotals = <String, int>{};
-                    var totalPurchases = 0,
-                        totalSales = 0,
-                        totalPaid = 0,
-                        totalReceived = 0;
-                    for (final doc in transactions.data!.docs) {
-                      final row = doc.data();
-                      if (row['status'] != 'posted') continue;
-                      final party = row['counterpartyId']?.toString() ?? '';
-                      final kind = row['kind'];
-                      final summary = row['summary'] as Map?;
-                      final lines = (row['lines'] as List?) ?? const [];
-                      final gross = (summary?['grossVnd'] as num?)?.toInt() ??
-                          lines.fold<int>(
-                              0,
-                              (sum, line) =>
-                                  sum +
-                                  (((line as Map)['total'] as num?)?.toInt() ??
-                                      0));
-                      final paid = (row['paidVnd'] as num?)?.toInt() ?? 0;
-                      if (kind == 'purchase') {
-                        final amount =
-                            gross + ((row['feeVnd'] as num?)?.toInt() ?? 0);
-                        purchaseTotals[party] =
-                            (purchaseTotals[party] ?? 0) + amount;
-                        paidTotals[party] = (paidTotals[party] ?? 0) + paid;
-                        totalPurchases += amount;
-                        totalPaid += paid;
-                      } else if (kind == 'paySupplier') {
-                        paidTotals[party] = (paidTotals[party] ?? 0) + paid;
-                        totalPaid += paid;
-                      } else if (kind == 'sale') {
-                        final amount = gross -
-                            ((row['discountVnd'] as num?)?.toInt() ?? 0);
-                        saleTotals[party] = (saleTotals[party] ?? 0) + amount;
-                        receivedTotals[party] =
-                            (receivedTotals[party] ?? 0) + paid;
-                        totalSales += amount;
-                        totalReceived += paid;
-                      } else if (kind == 'collect') {
-                        receivedTotals[party] =
-                            (receivedTotals[party] ?? 0) + paid;
-                        totalReceived += paid;
-                      } else if (kind == 'saleReturn') {
-                        final refund = (row['refundVnd'] as num?)?.toInt() ?? 0;
-                        final cashRefund =
-                            (row['cashRefundVnd'] as num?)?.toInt() ?? 0;
-                        saleTotals[party] = (saleTotals[party] ?? 0) - refund;
-                        receivedTotals[party] =
-                            (receivedTotals[party] ?? 0) - cashRefund;
-                        totalSales -= refund;
-                        totalReceived -= cashRefund;
-                      } else if (kind == 'purchaseReturn') {
-                        final credit = (row['refundVnd'] as num?)?.toInt() ?? 0;
-                        final cashRefund =
-                            (row['cashRefundVnd'] as num?)?.toInt() ?? 0;
-                        purchaseTotals[party] =
-                            (purchaseTotals[party] ?? 0) - credit;
-                        paidTotals[party] =
-                            (paidTotals[party] ?? 0) - cashRefund;
-                        totalPurchases -= credit;
-                        totalPaid -= cashRefund;
-                      }
-                    }
-                    final rows = parties.data!.docs;
-                    final totalVolume = tab == 0 ? totalSales : totalPurchases;
-                    final totalCash = tab == 0 ? totalReceived : totalPaid;
-                    return ListView(
-                        padding: const EdgeInsets.fromLTRB(12, 0, 12, 24),
-                        children: [
-                          Card(
-                              color: Theme.of(context)
-                                  .colorScheme
-                                  .primaryContainer,
-                              child: Padding(
-                                padding: const EdgeInsets.all(14),
-                                child: Column(
-                                    crossAxisAlignment:
-                                        CrossAxisAlignment.start,
-                                    children: [
-                                      Text(
-                                          tab == 0
-                                              ? 'Tổng quan bán hàng'
-                                              : 'Tổng quan nhập hàng',
-                                          style: Theme.of(context)
-                                              .textTheme
-                                              .titleMedium),
-                                      const SizedBox(height: 10),
-                                      _summaryLine(
-                                          tab == 0
-                                              ? 'Tổng tiền bán thuần'
-                                              : 'Tổng tiền nhập + phí',
-                                          totalVolume),
-                                      _summaryLine(
-                                          tab == 0
-                                              ? 'Đã thu từ khách'
-                                              : 'Đã chi trả nhà cung cấp',
-                                          totalCash),
-                                      _summaryLine(title, total, strong: true),
-                                      const SizedBox(height: 6),
-                                      Text(
-                                          tab == 0
-                                              ? 'Mỗi lần khách trả, lập một phiếu thu riêng. Tiền tự trừ các phiếu bán còn nợ cũ nhất trước.'
-                                              : 'Mỗi lần thanh toán, lập một phiếu trả riêng. Tiền tự trừ các phiếu nhập còn nợ cũ nhất trước.',
-                                          style: Theme.of(context)
-                                              .textTheme
-                                              .bodySmall),
-                                    ]),
-                              )),
-                          if (rows.isEmpty)
-                            const Padding(
-                                padding: EdgeInsets.all(24),
-                                child: Center(
-                                    child: Text(
-                                        'Chưa có khách hàng/nhà cung cấp.'))),
-                          for (final party in rows)
-                            Card(
-                                child: ListTile(
-                              leading: CircleAvatar(
-                                  child: Icon(tab == 0
-                                      ? Icons.person_outline
-                                      : Icons.storefront_outlined)),
-                              title:
-                                  Text('${party.data()['name'] ?? party.id}'),
-                              subtitle: Text(tab == 0
-                                  ? 'Bán: ${_money(saleTotals[party.id] ?? 0)} · Đã thu: ${_money(receivedTotals[party.id] ?? 0)}\nChạm để lập phiếu thu từng đợt'
-                                  : 'Nhập + phí: ${_money(purchaseTotals[party.id] ?? 0)} · Đã trả: ${_money(paidTotals[party.id] ?? 0)}\nChạm để lập phiếu trả từng đợt'),
-                              isThreeLine: true,
-                              trailing: Column(
-                                  mainAxisAlignment: MainAxisAlignment.center,
-                                  crossAxisAlignment: CrossAxisAlignment.end,
-                                  children: [
-                                    Text(_money(amounts[party.id] ?? 0),
-                                        style: const TextStyle(
-                                            fontWeight: FontWeight.w700)),
-                                    Text(
-                                        (amounts[party.id] ?? 0) > 0
-                                            ? 'Còn nợ'
-                                            : 'Đã cân',
-                                        style: Theme.of(context)
-                                            .textTheme
-                                            .labelSmall),
-                                  ]),
-                              onTap: (amounts[party.id] ?? 0) > 0
-                                  ? () => Navigator.push(
-                                      context,
-                                      MaterialPageRoute(
-                                          builder: (_) => SettlementScreen(
-                                                partyId: party.id,
-                                                partyName:
-                                                    '${party.data()['name'] ?? party.id}',
-                                                kind: tab == 0
-                                                    ? 'collect'
-                                                    : 'paySupplier',
-                                                amountDue:
-                                                    amounts[party.id] ?? 0,
-                                              )))
-                                  : null,
-                            )),
-                        ]);
-                  },
-                );
-              },
-            );
-          },
-        )),
-      ]),
-    );
+class _BalanceScreenState extends State<BalanceScreen>{
+  int tab=0; bool onlyDue=true; String query='';
+  Stream<_Snapshot>? customers,suppliers,balances;
+  @override void initState(){super.initState();if(CloudSync.instance.householdId!=null){
+    customers=FamilyApi.collection('customers').snapshots(includeMetadataChanges:true);
+    suppliers=FamilyApi.collection('suppliers').snapshots(includeMetadataChanges:true);
+    balances=FamilyApi.collection('balances').snapshots(includeMetadataChanges:true);
+  }}
+  @override Widget build(BuildContext context){
+    if(balances==null)return Scaffold(appBar:AppBar(title:const Text('Công nợ')),body:const Center(child:Text('Đăng nhập tài khoản gia đình để xem công nợ.')));
+    final customer=tab==0, prefix=customer?'customer_':'supplier_';
+    return Scaffold(appBar:AppBar(title:const Text('Công nợ & thanh toán'),actions:[
+      IconButton(tooltip:'Lịch sử thu/trả',icon:const Icon(Icons.receipt_long_outlined),onPressed:()=>Navigator.push(context,MaterialPageRoute(builder:(_)=>const ReceiptHistoryScreen())))
+    ]),body:Column(children:[
+      Padding(padding:const EdgeInsets.all(12),child:SegmentedButton<int>(segments:const [
+        ButtonSegment(value:0,label:Text('Phải thu khách')),ButtonSegment(value:1,label:Text('Phải trả NCC'))
+      ],selected:{tab},onSelectionChanged:(s)=>setState(()=>tab=s.first))),
+      Padding(padding:const EdgeInsets.symmetric(horizontal:12),child:TextField(decoration:const InputDecoration(prefixIcon:Icon(Icons.search),hintText:'Tìm tên hoặc số điện thoại'),onChanged:(v)=>setState(()=>query=v))),
+      Padding(padding:const EdgeInsets.symmetric(horizontal:12),child:Row(children:[
+        FilterChip(label:const Text('Còn nợ'),selected:onlyDue,onSelected:(_)=>setState(()=>onlyDue=true)),
+        const SizedBox(width:8),FilterChip(label:const Text('Tất cả'),selected:!onlyDue,onSelected:(_)=>setState(()=>onlyDue=false)),
+      ])),
+      Expanded(child:StreamBuilder<_Snapshot>(key:ValueKey(tab),stream:customer?customers:suppliers,builder:(context,p){
+        if(p.hasError)return Center(child:Text('Không tải được đối tác: ${p.error}'));
+        if(!p.hasData)return const Center(child:CircularProgressIndicator());
+        return StreamBuilder<_Snapshot>(stream:balances,builder:(context,b){
+          if(b.hasError)return Center(child:Text('Không tải được công nợ: ${b.error}'));
+          if(!b.hasData)return const Center(child:CircularProgressIndicator());
+          final amounts=<String,int>{for(final d in b.data!.docs)if(d.id.startsWith(prefix))d.id.substring(prefix.length):debtAmount(d.data()['balanceVnd'])};
+          final parties=<String,Map<String,dynamic>>{for(final d in p.data!.docs)d.id:d.data()};
+          for(final id in amounts.keys){parties.putIfAbsent(id,()=>{'name':'Đối tác $id'});}
+          final rows=parties.entries.where((e)=>(!onlyDue||(amounts[e.key]??0)>0)&&CustomerSearch.matches('${e.value['name']??''}','${e.value['phone']??''}',query)).toList()
+            ..sort((a,b){final cmp=(amounts[b.key]??0).compareTo(amounts[a.key]??0);return cmp!=0?cmp:'${a.value['name']}'.compareTo('${b.value['name']}');});
+          final cached=_cached(p.data!.metadata)||_cached(b.data!.metadata);
+          return ListView(padding:const EdgeInsets.fromLTRB(12,4,12,24),children:[
+            Card(color:Theme.of(context).colorScheme.primaryContainer,child:Padding(padding:const EdgeInsets.all(16),child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
+              Text(customer?'Tổng phải thu khách hàng':'Tổng phải trả nhà cung cấp'),
+              Text(cached&&b.data!.docs.isEmpty?'Chưa xác minh':_money(amounts.values.fold<int>(0,(a,v)=>a+v)),style:Theme.of(context).textTheme.headlineSmall),
+              Text('${amounts.values.where((v)=>v>0).length} đối tác còn nợ'),
+              if(cached)_warning('Số liệu lưu trên thiết bị, chưa xác minh số mới nhất.'),
+            ]))),
+            const SizedBox(height:8),
+            if(rows.isEmpty)const Padding(padding:EdgeInsets.all(20),child:Center(child:Text('Không có đối tác phù hợp.'))),
+            for(final e in rows)Card(child:ListTile(
+              leading:CircleAvatar(child:Icon(customer?Icons.person_outline:Icons.storefront_outlined)),
+              title:Text('${e.value['name']??e.key}'),
+              subtitle:Text('${e.value['phone']??''}'.trim().isEmpty?'Xem sổ công nợ':'${e.value['phone']}'),
+              trailing:Row(mainAxisSize:MainAxisSize.min,children:[Text(_money(amounts[e.key]??0),style:const TextStyle(fontWeight:FontWeight.w700)),const Icon(Icons.chevron_right)]),
+              onTap:()=>Navigator.push(context,MaterialPageRoute(builder:(_)=>PartyDebtScreen(partyId:e.key,partyName:'${e.value['name']??e.key}',phone:'${e.value['phone']??''}',customer:customer))),
+            ))
+          ]);
+        });
+      })),
+    ]));
   }
-
-  Widget _summaryLine(String label, int amount, {bool strong = false}) =>
-      Padding(
-        padding: const EdgeInsets.symmetric(vertical: 3),
-        child: Row(children: [
-          Expanded(
-              child: Text(label,
-                  style: strong
-                      ? const TextStyle(fontWeight: FontWeight.w700)
-                      : null)),
-          Text(_money(amount),
-              style:
-                  strong ? const TextStyle(fontWeight: FontWeight.w800) : null)
-        ]),
-      );
 }
+
+class PartyDebtScreen extends StatefulWidget{
+  const PartyDebtScreen({super.key,required this.partyId,required this.partyName,required this.customer,this.phone=''});
+  final String partyId,partyName,phone;
+  final bool customer;
+  @override State<PartyDebtScreen> createState()=>_PartyDebtScreenState();
+}
+class _PartyDebtScreenState extends State<PartyDebtScreen>{
+  late final Stream<DocumentSnapshot<Map<String,dynamic>>> balance;
+  late final Stream<_Snapshot> documents;
+  DateTimeRange? period;
+  @override void initState(){
+    super.initState();
+    balance=FamilyApi.collection('balances').doc('${widget.customer?'customer':'supplier'}_${widget.partyId}').snapshots(includeMetadataChanges:true);
+    documents=FamilyApi.collection('documents').where('counterpartyId',isEqualTo:widget.partyId).snapshots(includeMetadataChanges:true);
+  }
+  String get periodLabel=>period==null?'Tất cả': '${DateFormat('dd/MM/yyyy').format(period!.start)} – ${DateFormat('dd/MM/yyyy').format(period!.end)}';
+  void _quick(int days){final n=DateTime.now(), today=DateTime(n.year,n.month,n.day);setState(()=>period=DateTimeRange(start:today.subtract(Duration(days:days-1)),end:today));}
+  Future<void> _pick()async{
+    final n=DateTime.now();
+    final picked=await showDateRangePicker(context:context,firstDate:DateTime(2000),lastDate:DateTime(n.year,n.month,n.day),initialDateRange:period);
+    if(picked!=null&&mounted)setState(()=>period=picked);
+  }
+  @override Widget build(BuildContext context)=>Scaffold(appBar:AppBar(title:Text(widget.customer?'Sổ công nợ khách':'Sổ công nợ NCC')),body:
+    StreamBuilder<DocumentSnapshot<Map<String,dynamic>>>(stream:balance,builder:(context,b){
+      if(b.hasError)return Center(child:Text('Không tải được công nợ: ${b.error}'));
+      if(!b.hasData)return const Center(child:CircularProgressIndicator());
+      final current=debtAmount(b.data!.data()?['balanceVnd']);
+      return StreamBuilder<_Snapshot>(stream:documents,builder:(context,d){
+        if(d.hasError)return Center(child:Text('Không tải được giao dịch: ${d.error}'));
+        if(!d.hasData)return const Center(child:CircularProgressIndicator());
+        final events=d.data!.docs.map((x)=>DebtEvent.from(x.id,x.data(),widget.customer,_date(x.data()['createdAt']))).whereType<DebtEvent>().toList();
+        final statement=DebtStatement(events,from:period?.start,through:period?.end);
+        final cached=_cached(b.data!.metadata)||_cached(d.data!.metadata);
+        final invoices=events.where((e)=>['sale','purchase'].contains(e.kind)&&debtAmount(e.data['dueVnd'])>0).toList();
+        final mismatch=statement.ledgerTotal!=current||invoices.fold<int>(0,(a,e)=>a+debtAmount(e.data['dueVnd']))!=current;
+        return ListView(padding:const EdgeInsets.all(12),children:[
+          Card(color:Theme.of(context).colorScheme.primaryContainer,child:Padding(padding:const EdgeInsets.all(16),child:Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
+            Text(widget.partyName,style:Theme.of(context).textTheme.titleLarge),
+            if(widget.phone.isNotEmpty)Text(widget.phone),
+            const SizedBox(height:8),Text(widget.customer?'Khách còn nợ':'Còn phải trả'),
+            Text(cached&&!b.data!.exists?'Chưa xác minh':_money(current),style:Theme.of(context).textTheme.headlineMedium),
+            Text('${invoices.length} phiếu còn nợ'),
+            if(cached)_warning('Dữ liệu đệm; khoản thu/trả sẽ được kiểm tra lại khi đồng bộ.'),
+            if(mismatch)_warning('Sổ giao dịch chưa khớp công nợ hiện tại. Kiểm tra đồng bộ trước khi thanh toán.'),
+            FilledButton.icon(icon:const Icon(Icons.payments_outlined),label:Text(widget.customer?'Thu tiền khách':'Trả tiền NCC'),onPressed:current<=0||mismatch?null:()=>Navigator.push(context,MaterialPageRoute(builder:(_)=>SettlementScreen(partyId:widget.partyId,partyName:widget.partyName,kind:widget.customer?'collect':'paySupplier',amountDue:current)))),
+          ]))),
+          const SizedBox(height:8),
+          Text('Đối soát theo ngày ghi sổ',style:Theme.of(context).textTheme.titleMedium),
+          const Text('Phiếu nhập đã ghi, đơn bán đã giao và thu/trả đã đồng bộ. Số liệu kỳ cũ phản ánh các chỉnh sửa đã lưu.',style:TextStyle(fontSize:12)),
+          Wrap(spacing:6,runSpacing:4,children:[
+            ChoiceChip(label:const Text('Tất cả'),selected:period==null,onSelected:(_)=>setState(()=>period=null)),
+            ActionChip(label:const Text('7 ngày'),onPressed:()=>_quick(7)),
+            ActionChip(label:const Text('30 ngày'),onPressed:()=>_quick(30)),
+            ActionChip(label:const Text('Chọn kỳ'),avatar:const Icon(Icons.date_range,size:18),onPressed:_pick),
+          ]),
+          Text(periodLabel),
+          Card(child:Padding(padding:const EdgeInsets.all(14),child:Column(children:[
+            _line('Nợ đầu kỳ',statement.opening),_line(widget.customer?'Tiền bán trong kỳ':'Tiền nhập + phí trong kỳ',statement.increase),
+            _line('Đã thanh toán trong kỳ',statement.paid),_line('Giảm nợ do trả hàng',statement.returnReduction),
+            _line('Tiền hoàn lại',statement.paid-statement.cash),
+            const Divider(),_line('Nợ cuối kỳ theo sổ',statement.closing,bold:true),
+            if(statement.undated>0)_warning('${statement.undated} giao dịch thiếu ngày; báo cáo theo kỳ có thể chưa đầy đủ.'),
+            OutlinedButton.icon(icon:const Icon(Icons.download_outlined),label:const Text('Xuất bảng đối soát CSV'),onPressed:()async{
+              try{await exportSalesCsv('cong_no_${DateFormat('yyyyMMdd_HHmm').format(DateTime.now())}.csv',debtStatementCsv(widget.partyName,widget.phone,statement,current,periodLabel,cached,_time));}
+              catch(e){if(context.mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text('Không xuất được: $e')));}
+            }),
+          ]))),
+          const SizedBox(height:10),Text('Giao dịch trong kỳ',style:Theme.of(context).textTheme.titleMedium),
+          if(statement.events.isEmpty)const Padding(padding:EdgeInsets.all(16),child:Text('Không có giao dịch trong kỳ.')),
+          for(final e in statement.events.reversed)Card(child:ListTile(
+            title:Text(e.label),subtitle:Text('${_time(e.date)}\n${e.reference}${e.data['paymentMethod']==null?'':' · ${e.data['paymentMethod']}'}'),
+            trailing:Text('${e.delta>0?'+':''}${_money(e.delta)}',style:const TextStyle(fontWeight:FontWeight.w600)),
+            onTap:()=>_showEvent(context,e),
+          )),
+          const SizedBox(height:12),Text('Các phiếu còn nợ (mọi kỳ)',style:Theme.of(context).textTheme.titleMedium),
+          for(final e in invoices)ListTile(title:Text('${e.label} · ${_time(e.date)}'),subtitle:Text(e.reference),trailing:Text(_money(e.data['dueVnd'])),onTap:()=>_showEvent(context,e)),
+        ]);
+      });
+    }));
+}
+
+Future<void> _showEvent(BuildContext context,DebtEvent e)=>showDialog<void>(context:context,builder:(ctx)=>AlertDialog(
+  title:Text(e.label),content:SingleChildScrollView(child:Column(mainAxisSize:MainAxisSize.min,crossAxisAlignment:CrossAxisAlignment.start,children:[
+    Text('Mã: ${e.reference}'),Text(_time(e.date)),
+    if(e.data['createdBy']!=null)Text(e.data['createdBy']==CloudSync.instance.currentUser?.uid?'Người ghi: tài khoản của bạn':'Người ghi: thành viên hộ gia đình khác'),
+    if(e.increase!=0)_line('Tiền hàng',e.increase),if(e.reduction!=0)_line('Giảm công nợ',e.reduction),
+    if(e.data['dueVnd']!=null)_line('Còn nợ phiếu hiện tại',debtAmount(e.data['dueVnd'])),
+    if(e.data['previousBalanceVnd']!=null)_line('Nợ trước khi ghi phiếu',debtAmount(e.data['previousBalanceVnd'])),
+    if(e.data['remainingBalanceVnd']!=null)_line('Nợ sau khi ghi phiếu',debtAmount(e.data['remainingBalanceVnd'])),
+    if(e.data['paymentMethod']!=null)Text('Hình thức: ${e.data['paymentMethod']}'),
+    if('${e.data['note']??e.data['reason']??''}'.isNotEmpty)Text('Ghi chú: ${e.data['note']??e.data['reason']}'),
+    for(final l in (e.data['lines'] as List? ?? const []).whereType<Map>())Text('${l['productName']??l['productId']??'Mặt hàng'} · ${debtAmount(l['quantityMilli'])/1000} ${l['unit']??''}'),
+    if(e.data['allocations'] is List)const Text('Tự phân bổ vào phiếu cũ:',style:TextStyle(fontWeight:FontWeight.bold)),
+    for(final a in (e.data['allocations'] as List? ?? const []).whereType<Map>())Text('${a['id']}: ${_money(a['amountVnd'])}'),
+  ])),actions:[TextButton(onPressed:()=>Navigator.pop(ctx),child:const Text('Đóng'))],
+));
 
 class ReceiptHistoryScreen extends StatefulWidget {
   const ReceiptHistoryScreen({super.key});
-  @override
-  State<ReceiptHistoryScreen> createState() => _ReceiptHistoryScreenState();
+  @override State<ReceiptHistoryScreen> createState()=>_ReceiptHistoryScreenState();
+}
+class _ReceiptHistoryScreenState extends State<ReceiptHistoryScreen>{
+  int tab=0;String query='';
+  late final Stream<_Snapshot> source;
+  @override void initState(){super.initState();source=FamilyApi.collection('documents').snapshots(includeMetadataChanges:true);}
+  @override Widget build(BuildContext context)=>Scaffold(appBar:AppBar(title:const Text('Lịch sử thu/trả')),body:Column(children:[
+    Padding(padding:const EdgeInsets.all(12),child:SegmentedButton<int>(segments:const [ButtonSegment(value:0,label:Text('Thu khách')),ButtonSegment(value:1,label:Text('Trả NCC'))],selected:{tab},onSelectionChanged:(v)=>setState(()=>tab=v.first))),
+    Padding(padding:const EdgeInsets.symmetric(horizontal:12),child:TextField(onChanged:(v)=>setState(()=>query=v),decoration:const InputDecoration(prefixIcon:Icon(Icons.search),hintText:'Tìm đối tác hoặc mã phiếu'))),
+    Expanded(child:StreamBuilder<_Snapshot>(stream:source,builder:(context,s){
+      if(s.hasError)return Center(child:Text('${s.error}'));
+      if(!s.hasData)return const Center(child:CircularProgressIndicator());
+      final rows=s.data!.docs.where((d)=>d.data()['kind']==(tab==0?'collect':'paySupplier')&&d.data()['status']=='posted'&&CustomerSearch.fold('${d.data()['counterpartyName']} ${d.data()['receiptNo']}').contains(CustomerSearch.fold(query))).toList()
+        ..sort((a,b)=>(_date(b.data()['createdAt'])??DateTime(0)).compareTo(_date(a.data()['createdAt'])??DateTime(0)));
+      return ListView(padding:const EdgeInsets.all(12),children:[
+        if(_cached(s.data!.metadata))_warning('Dữ liệu lưu trên thiết bị.'),
+        if(rows.isEmpty)const Center(child:Text('Không có phiếu thu/trả phù hợp.')),
+        for(final d in rows)Card(child:ListTile(title:Text('${d.data()['counterpartyName']??d.data()['counterpartyId']}'),subtitle:Text('${d.data()['receiptNo']??d.id} · ${_time(_date(d.data()['createdAt']))}'),trailing:Text(_money(d.data()['paidVnd'])),onTap:()=>_showEvent(context,DebtEvent.from(d.id,d.data(),tab==0,_date(d.data()['createdAt']))!))),
+      ]);
+    }))
+  ]));
 }
 
-class _ReceiptHistoryScreenState extends State<ReceiptHistoryScreen> {
-  int tab = 0;
-
-  DateTime? _date(dynamic value) =>
-      value is Timestamp ? value.toDate().toLocal() : null;
-
-  Future<void> _showReceipt(
-      QueryDocumentSnapshot<Map<String, dynamic>> doc) async {
-    final row = doc.data();
-    final collect = row['kind'] == 'collect';
-    final allocations =
-        (row['allocations'] as List? ?? const []).whereType<Map>().toList();
-    await showDialog<void>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: Text(
-            '${row['receiptNo'] ?? doc.id} · ${collect ? 'Phiếu thu' : 'Phiếu trả'}'),
-        content: SingleChildScrollView(
-            child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-                'Đối tượng: ${row['counterpartyName'] ?? row['counterpartyId'] ?? ''}'),
-            Text('Số tiền: ${_money(row['paidVnd'])}'),
-            Text('Hình thức: ${row['paymentMethod'] ?? 'Tiền mặt'}'),
-            if (_date(row['createdAt']) != null)
-              Text(
-                  'Thời gian: ${DateFormat('dd/MM/yyyy HH:mm').format(_date(row['createdAt'])!)}'),
-            if ('${row['note'] ?? ''}'.trim().isNotEmpty)
-              Text('Ghi chú: ${row['note']}'),
-            const Divider(height: 24),
-            const Text('Phân bổ vào công nợ:',
-                style: TextStyle(fontWeight: FontWeight.w700)),
-            for (final allocation in allocations)
-              Padding(
-                padding: const EdgeInsets.only(top: 6),
-                child: Text(
-                    'Phiếu ${allocation['id']}: ${_money(allocation['amountVnd'])}'),
-              ),
-          ],
-        )),
-        actions: [
-          TextButton(
-              onPressed: () => Navigator.pop(context),
-              child: const Text('Đóng'))
-        ],
-      ),
-    );
-  }
-
-  @override
-  Widget build(BuildContext context) => Scaffold(
-        appBar: AppBar(title: const Text('Lịch sử phiếu thu/trả')),
-        body: Column(children: [
-          Padding(
-            padding: const EdgeInsets.all(12),
-            child: SegmentedButton<int>(
-              segments: const [
-                ButtonSegment(value: 0, label: Text('Phiếu thu khách')),
-                ButtonSegment(value: 1, label: Text('Phiếu trả NCC')),
-              ],
-              selected: {tab},
-              onSelectionChanged: (value) => setState(() => tab = value.first),
-            ),
-          ),
-          Expanded(
-              child: StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
-            stream: FamilyApi.collection('documents').snapshots(),
-            builder: (context, snapshot) {
-              if (snapshot.hasError)
-                return Center(
-                    child: Text(
-                        'Không tải được phiếu thu/trả: ${snapshot.error}'));
-              if (!snapshot.hasData)
-                return const Center(child: CircularProgressIndicator());
-              final kind = tab == 0 ? 'collect' : 'paySupplier';
-              final receipts = snapshot.data!.docs.where((doc) {
-                final row = doc.data();
-                return row['status'] == 'posted' && row['kind'] == kind;
-              }).toList()
-                ..sort((a, b) => (_date(b.data()['createdAt']) ?? DateTime(0))
-                    .compareTo(_date(a.data()['createdAt']) ?? DateTime(0)));
-              if (receipts.isEmpty)
-                return Center(
-                    child: Text(tab == 0
-                        ? 'Chưa có phiếu thu.'
-                        : 'Chưa có phiếu trả.'));
-              return ListView.builder(
-                padding: const EdgeInsets.all(12),
-                itemCount: receipts.length,
-                itemBuilder: (context, index) {
-                  final doc = receipts[index], row = doc.data();
-                  final date = _date(row['createdAt']);
-                  return Card(
-                      child: ListTile(
-                    leading: CircleAvatar(
-                        child: Icon(
-                            tab == 0 ? Icons.call_received : Icons.call_made)),
-                    title: Text(
-                        '${row['counterpartyName'] ?? row['counterpartyId'] ?? 'Đối tác'} · ${_money(row['paidVnd'])}'),
-                    subtitle: Text(
-                        '${row['receiptNo'] ?? doc.id} · ${row['paymentMethod'] ?? 'Tiền mặt'}${date == null ? '' : ' · ${DateFormat('dd/MM/yy HH:mm').format(date)}'}'),
-                    trailing: const Icon(Icons.chevron_right),
-                    onTap: () => _showReceipt(doc),
-                  ));
-                },
-              );
-            },
-          )),
-        ]),
-      );
-}
-
-class SettlementScreen extends StatefulWidget {
-  final String partyId;
-  final String partyName;
-  final String kind;
+class SettlementScreen extends StatefulWidget{
+  const SettlementScreen({super.key,required this.partyId,required this.partyName,required this.kind,required this.amountDue});
+  final String partyId,partyName,kind;
   final int amountDue;
-  const SettlementScreen(
-      {super.key,
-      required this.partyId,
-      required this.partyName,
-      required this.kind,
-      required this.amountDue});
-
-  @override
-  State<SettlementScreen> createState() => _SettlementScreenState();
+  @override State<SettlementScreen> createState()=>_SettlementScreenState();
 }
-
-class _SettlementScreenState extends State<SettlementScreen> {
-  final amount = TextEditingController();
-  final note = TextEditingController();
-  String method = 'Tiền mặt';
-  bool busy = false;
-  @override
-  void dispose() {
-    amount.dispose();
-    note.dispose();
-    super.dispose();
+class _SettlementScreenState extends State<SettlementScreen>{
+  final amount=TextEditingController(),note=TextEditingController();
+  final id=const Uuid().v4();
+  late final String? owner,household;
+  late final Stream<DocumentSnapshot<Map<String,dynamic>>> balance;
+  String method='Tiền mặt';bool busy=false;
+  @override void initState(){
+    super.initState();owner=CloudSync.instance.currentUser?.uid;household=CloudSync.instance.householdId;
+    balance=FamilyApi.collection('balances').doc('${widget.kind=='collect'?'customer':'supplier'}_${widget.partyId}').snapshots(includeMetadataChanges:true);
   }
-
-  void message(String text) {
-    if (mounted)
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
+  @override void dispose(){amount.dispose();note.dispose();super.dispose();}
+  bool get sameSession=>owner==CloudSync.instance.currentUser?.uid&&household==CloudSync.instance.householdId;
+  int? get requested{try{return parseOrderAmount(amount.text,'Số tiền');}catch(_){return null;}}
+  void message(String text){if(mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(text)));}
+  Future<void> submit(int due)async{
+    if(busy)return;
+    final n=requested;
+    if(!sameSession||owner==null||household==null){message('Phiên đăng nhập đã thay đổi. Mở lại công nợ.');return;}
+    if(n==null||n<=0||n>due){message('Số tiền phải lớn hơn 0 và không vượt công nợ.');return;}
+    final ok=await showDialog<bool>(context:context,builder:(ctx)=>AlertDialog(title:Text(widget.kind=='collect'?'Xác nhận đã thu tiền?':'Xác nhận đã trả tiền?'),
+      content:Text('${widget.partyName}\nSố tiền: ${_money(n)}\nDự kiến còn nợ: ${_money(due-n)}\nChỉ xác nhận khi tiền thực sự đã được thanh toán.'),
+      actions:[TextButton(onPressed:()=>Navigator.pop(ctx,false),child:const Text('Quay lại')),FilledButton(onPressed:()=>Navigator.pop(ctx,true),child:const Text('Xác nhận'))]));
+    if(ok!=true||!mounted||busy||!sameSession)return;
+    setState(()=>busy=true);
+    try{
+      final pending=await Store.instance.pendingOperations(uid:owner,householdId:household);
+      if(!sameSession)throw StateError('Phiên đăng nhập đã thay đổi.');
+      if(pending.any((p)=>p.type=='settlement'&&p.payload['counterpartyId']==widget.partyId&&p.payload['kind']==widget.kind&&p.id!=id)){
+        message('Đối tác này có phiếu thu/trả chưa đồng bộ trên máy. Kiểm tra hàng đợi trước khi ghi thêm.');return;
+      }
+      final synced=await CloudSync.instance.queueAndSync('settlement',{
+        'idempotencyKey':id,
+        'receiptNo':'${widget.kind=='collect'?'PT':'PC'}-${id.substring(0,8).toUpperCase()}',
+        'kind':widget.kind,'counterpartyId':widget.partyId,'amountVnd':n,'paymentMethod':method,'note':note.text.trim()
+      },id:id);
+      message(synced?'Đã ghi phiếu và cập nhật công nợ.':'Đã lưu phiếu chờ đồng bộ; chưa trừ công nợ máy chủ. Không lập lại phiếu.');
+      if(mounted)Navigator.pop(context);
+    }catch(e){
+      try{
+        if(await Store.instance.hasPendingOperation(id)){
+          message('Phiếu đã nằm trong hàng đợi. Không lập lại phiếu.');if(mounted)Navigator.pop(context);return;
+        }
+        if(sameSession){
+          final found=await FamilyApi.operationStatus(id);
+          if(found['kind']==widget.kind&&found['counterpartyId']==widget.partyId){
+            message('Máy chủ đã ghi phiếu.');if(mounted)Navigator.pop(context);return;
+          }
+        }
+      }catch(_){}
+      message('Chưa xác minh kết quả phiếu $id: $e. Kiểm tra lịch sử và hàng đợi trước khi thử lại.');
+    }finally{if(mounted)setState(()=>busy=false);}
   }
-
-  Future<void> submit() async {
-    final requested =
-        int.tryParse(amount.text.replaceAll(RegExp(r'[^0-9]'), ''));
-    if (requested == null || requested <= 0) {
-      message('Nhập số tiền lớn hơn 0.');
-      return;
-    }
-    if (requested > widget.amountDue) {
-      message('Số tiền vượt công nợ hiện tại ${_money(widget.amountDue)}.');
-      return;
-    }
-    if (busy) return;
-    setState(() => busy = true);
-    try {
-      final kind = widget.kind;
-      final id = const Uuid().v4();
-      final synced = await CloudSync.instance.queueAndSync(
-          'settlement',
-          {
-            'idempotencyKey': id,
-            'receiptNo':
-                '${kind == 'collect' ? 'PT' : 'PC'}-${id.substring(0, 8).toUpperCase()}',
-            'kind': kind,
-            'counterpartyId': widget.partyId,
-            'amountVnd': requested,
-            'paymentMethod': method,
-            'note': note.text.trim(),
-          },
-          id: id);
-      message(synced
-          ? 'Đã đồng bộ ${kind == 'collect' ? 'phiếu thu' : 'phiếu trả'} ${id.substring(0, 8).toUpperCase()}.'
-          : 'Đã lưu phiếu trên thiết bị. Sẽ tự đồng bộ khi có mạng; mã $id.');
-      if (mounted) Navigator.pop(context);
-    } catch (e) {
-      message('Chưa ghi được phiếu: $e');
-    } finally {
-      if (mounted) setState(() => busy = false);
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final collect = widget.kind == 'collect';
-    return Scaffold(
-      appBar: AppBar(
-          title: Text(
-              collect ? 'Phiếu thu tiền khách' : 'Phiếu trả nhà cung cấp')),
-      body: ListView(padding: const EdgeInsets.all(16), children: [
-        Card(
-            child: ListTile(
-                title: Text(widget.partyName),
-                subtitle:
-                    Text('Công nợ hiện tại: ${_money(widget.amountDue)}'))),
-        const SizedBox(height: 16),
-        TextField(
-            controller: amount,
-            autofocus: true,
-            keyboardType: TextInputType.number,
-            decoration: InputDecoration(
-              labelText: collect ? 'Số tiền thu (VND)' : 'Số tiền trả (VND)',
-              helperText: 'Số tiền được tự phân bổ từ phiếu cũ nhất trước.',
-              border: const OutlineInputBorder(),
-            )),
-        const SizedBox(height: 12),
-        DropdownButtonFormField<String>(
-          value: method,
-          decoration: const InputDecoration(labelText: 'Hình thức thanh toán'),
-          items: const [
-            DropdownMenuItem(value: 'Tiền mặt', child: Text('Tiền mặt')),
-            DropdownMenuItem(
-                value: 'Chuyển khoản', child: Text('Chuyển khoản')),
-            DropdownMenuItem(value: 'Khác', child: Text('Khác')),
-          ],
-          onChanged: (value) {
-            if (value != null) setState(() => method = value);
-          },
-        ),
-        const SizedBox(height: 12),
-        TextField(
-          controller: note,
-          textCapitalization: TextCapitalization.sentences,
-          decoration: const InputDecoration(
-            labelText: 'Ghi chú (không bắt buộc)',
-            hintText: 'Ví dụ: khách trả đợt 2, chuyển khoản ngân hàng',
-            border: OutlineInputBorder(),
-          ),
-        ),
-        const SizedBox(height: 20),
-        FilledButton.icon(
-            onPressed: busy ? null : submit,
-            icon: const Icon(Icons.check),
-            label: Text(
-                busy ? 'Đang ghi…' : 'Ghi phiếu ${collect ? 'thu' : 'trả'}')),
-      ]),
-    );
+  @override Widget build(BuildContext context){
+    final collect=widget.kind=='collect', n=requested;
+    return Scaffold(appBar:AppBar(title:Text(collect?'Thu tiền khách':'Trả tiền NCC')),body:StreamBuilder<DocumentSnapshot<Map<String,dynamic>>>(stream:balance,builder:(context,s){
+      final known=s.hasData&&(!s.data!.metadata.isFromCache||s.data!.exists);
+      final due=known?debtAmount(s.data!.data()?['balanceVnd']):widget.amountDue;
+      final valid=n!=null&&n>0&&n<=due;
+      return SafeArea(child:ListView(padding:const EdgeInsets.all(16),children:[
+        Card(color:Theme.of(context).colorScheme.primaryContainer,child:Padding(padding:const EdgeInsets.all(16),child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
+          Text(widget.partyName,style:Theme.of(context).textTheme.titleLarge),_line('Công nợ hiện tại',due,bold:true),
+          if(!known||_cached(s.data!.metadata))_warning('Chưa xác minh số mới nhất; phiếu chờ sẽ được kiểm tra khi đồng bộ.'),
+        ]))),
+        const SizedBox(height:12),
+        TextField(controller:amount,keyboardType:TextInputType.number,enabled:!busy,onChanged:(_)=>setState((){}),decoration:InputDecoration(labelText:collect?'Số tiền khách trả':'Số tiền thanh toán NCC',suffixText:'đ',errorText:amount.text.isNotEmpty&&!valid?'Số tiền không hợp lệ hoặc vượt nợ':null)),
+        Align(alignment:Alignment.centerRight,child:TextButton(onPressed:busy||due<=0?null:()=>setState(()=>amount.text='$due'),child:const Text('Thanh toán hết nợ'))),
+        if(valid)_line('Còn nợ dự kiến',due-n!,bold:true),
+        DropdownButtonFormField<String>(value:method,decoration:const InputDecoration(labelText:'Hình thức'),items:const [
+          DropdownMenuItem(value:'Tiền mặt',child:Text('Tiền mặt')),DropdownMenuItem(value:'Chuyển khoản',child:Text('Chuyển khoản')),DropdownMenuItem(value:'Khác',child:Text('Khác')),
+        ],onChanged:busy?null:(v){if(v!=null)setState(()=>method=v);}),
+        const SizedBox(height:12),
+        TextField(controller:note,enabled:!busy,maxLength:300,decoration:const InputDecoration(labelText:'Ghi chú (không bắt buộc)',hintText:'Ví dụ: thanh toán tiền hàng tuần này')),
+        const Text('Không cần chọn đơn. Tiền được tự trừ vào các phiếu còn nợ cũ nhất; chỉ giảm công nợ, không ghi lại doanh thu/chi phí.'),
+        const SizedBox(height:16),
+        FilledButton.icon(onPressed:busy||!valid||!sameSession?null:()=>submit(due),icon:const Icon(Icons.check),label:Text(busy?'Đang ghi…':collect?'Ghi phiếu thu':'Ghi phiếu trả')),
+      ]));
+    }));
   }
 }

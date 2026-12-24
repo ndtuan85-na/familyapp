@@ -63,9 +63,65 @@ class SaleWorkflowContract(unittest.TestCase):
         self.assertIn("return const SalesDeliveryScreen();", manage)
         self.assertNotIn("SegmentedButton", manage)
         self.assertNotIn("onPurchase", DELIVERY)
-        self.assertIn("String status = 'pending';", manage)
+        self.assertIn("String status = 'all';", manage)
         self.assertIn("String dateMode = 'all';", manage)
         self.assertIn("if (dateMode == 'all') return true;", manage)
+
+    def test_purchase_posts_atomically_on_create(self):
+        create = API.split("static Future<Map<String, dynamic>> createOrder", 1)[1].split("static List<Map<String,dynamic>> _purchaseCostRows", 1)[0]
+        purchase = create.split("if (immediatePurchase) {", 1)[1]
+        self.assertIn("payload['receiptMode'] == 'immediate'", create)
+        self.assertIn("'receiptMode':'immediate'", CREATE)
+        self.assertIn("tx.set(postedRef", purchase)
+        self.assertIn("tx.set(balRef", purchase)
+        self.assertIn("tx.set(scopedDoc('stock', pid)", purchase)
+        self.assertIn("'status':'confirmed'", purchase)
+        self.assertIn("return {'id':id,'status':'pending'}", create)
+
+    def test_purchase_edit_protects_stock_payment_return_and_audit(self):
+        edit = API.split("static void _checkPurchaseEdit",1)[1].split("static Future<Map<String, dynamic>> createExpense",1)[0]
+        self.assertIn("e.value['version'] != versions[e.key]", edit)
+        self.assertIn("doc['dueVnd'] != originalDue", edit)
+        self.assertIn("returned.values.any", edit)
+        self.assertIn("_checkPurchaseEdit(o,d,stocks);",edit)
+        self.assertIn("db.runTransaction<void>",edit)
+        self.assertIn("beforeOrder",edit)
+        self.assertIn("beforeDocument",edit)
+        self.assertIn("requestKey",edit)
+        self.assertIn("currentQty-old['qty']!",edit)
+        self.assertIn("oldBal-oldDue",edit)
+
+    def test_purchase_management_edit_and_return(self):
+        manage = (ROOT / "lib/order_management_screen.dart").read_text()
+        self.assertIn("PurchaseEditScreen(orderId:doc.id)",manage)
+        self.assertIn("LedgerScreen(focusDocumentId:",manage)
+        self.assertIn("Phiếu cũ chưa ghi",manage)
+        self.assertIn("Ghi sổ phiếu cũ",manage)
+
+    def test_aggregate_stock_at_both_transaction_boundaries(self):
+        create=API.split("static Future<Map<String, dynamic>> createOrder",1)[1].split("static List<Map<String,dynamic>> _purchaseCostRows",1)[0]
+        confirm=API.split("static Future<Map<String, dynamic>> confirmOrder",1)[1]
+        self.assertIn("saleDemandByProduct(lines)",create)
+        self.assertLess(create.index("requireSaleStock(demand,available"),create.index("tx.set(partyRef"))
+        self.assertIn("requireSaleStock(demand",confirm)
+        self.assertIn("saleDemandByProduct(draftRows)",CREATE)
+        self.assertIn("_draftError() != null ? null : save",CREATE)
+        self.assertIn("errorText:_saleStockError",CREATE)
+        stock=(ROOT/"lib/sale_stock.dart").read_text()
+        self.assertIn("result[id]??0,base",stock)
+        self.assertIn("orderBaseMilli",stock)
+
+    def test_contact_picker_and_rejected_queue_recovery(self):
+        contact=(ROOT/"lib/phone_contacts_screen.dart").read_text()
+        cloud=(ROOT/"lib/cloud_sync.dart").read_text()
+        html=(ROOT/"web/index.html").read_text()
+        self.assertIn("familyapp-contacts.js",html)
+        self.assertIn("parseContactVcards", contact)
+        self.assertIn("contactPhoneKey",CREATE)
+        self.assertIn("discardStockRejectedOperation",cloud)
+        recovery=cloud.split("Future<void> discardStockRejectedOperation",1)[1].split("Future<void> discardSettlementRejectedOperation",1)[0]
+        self.assertIn("SALE_STOCK_LIMIT:", recovery)
+        self.assertLess(recovery.index("Source.server"),recovery.index("completeOperation"))
 
     def test_existing_status_contract(self):
         self.assertIn("'status': 'pending'", API)

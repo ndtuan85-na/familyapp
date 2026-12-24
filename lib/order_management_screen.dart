@@ -4,6 +4,8 @@ import 'package:intl/intl.dart';
 import 'cloud_sync.dart';
 import 'v2_api.dart';
 import 'sales_delivery_screen.dart';
+import 'purchase_edit_screen.dart';
+import 'ledger_screen.dart';
 
 String _orderMoney(dynamic value) =>
     '${NumberFormat.decimalPattern('vi_VN').format((value as num?)?.toInt() ?? 0)} đ';
@@ -19,7 +21,7 @@ class OrderManagementScreen extends StatefulWidget {
 
 class _OrderManagementScreenState extends State<OrderManagementScreen> {
   late final String kind = widget.initialKind == 'sale' ? 'sale' : 'purchase';
-  String status = 'pending';
+  String status = 'all';
   String dateMode = 'all';
   DateTime dateFrom = DateUtils.dateOnly(DateTime.now());
   DateTime dateTo = DateUtils.dateOnly(DateTime.now());
@@ -78,7 +80,7 @@ class _OrderManagementScreenState extends State<OrderManagementScreen> {
       ..sort((a, b) => (_orderTime(a.data()['scheduledAt']) ?? DateTime(0))
           .compareTo(_orderTime(b.data()['scheduledAt']) ?? DateTime(0)));
     if (selected.isEmpty || busyIds.isNotEmpty) return;
-    final ok = await _ask('Xác nhận ${selected.length} phiếu?',
+    final ok = await _ask('Ghi sổ ${selected.length} phiếu cũ?',
         'Mỗi phiếu sẽ cập nhật riêng vào tồn kho, công nợ và sổ giao dịch. Phiếu lỗi sẽ được giữ lại để xử lý.');
     if (!ok || !mounted) return;
     setState(() => busyIds.addAll(selected.map((d) => d.id)));
@@ -188,16 +190,17 @@ class _OrderManagementScreenState extends State<OrderManagementScreen> {
                 ? Icons.receipt_long_outlined
                 : Icons.cancel_outlined),
         title: Text(
-            'Đơn ${created == null ? 'không rõ ngày' : _dateLabel(created)}',
+            'Phiếu ${created == null ? 'không rõ ngày' : _dateLabel(created)}',
             style: const TextStyle(fontWeight: FontWeight.w700)),
         subtitle: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text('Ngày đặt: ${dateText(created)}'),
+            Text('Ngày lập: ${dateText(created)}'),
             if (row['createdBy'] is String)
               Text(row['createdBy'] == CloudSync.instance.currentUser?.uid ? 'Người lập: Bạn' : 'Người lập: Thành viên khác'),
-            if (row['confirmedBy'] is String)
-              Text(row['confirmedBy'] == CloudSync.instance.currentUser?.uid ? 'Xác nhận: Bạn' : 'Xác nhận: Thành viên khác'),
+            if (rowStatus == 'confirmed') const Text('Đã nhập kho'),
+            if (rowStatus == 'pending') const Text('Phiếu cũ chưa ghi sổ'),
+            if ((row['revision'] as num? ?? 0)>0) Text('Đã sửa ${row['revision']} lần'),
             Text('${lines.length} mặt hàng · Tổng ${_orderMoney(net)}'),
             if (kind == 'sale')
               Text(overdue ? 'Chưa giao · Quá giờ hẹn' : 'Chưa xuất/chưa giao'),
@@ -240,7 +243,7 @@ class _OrderManagementScreenState extends State<OrderManagementScreen> {
                     : () async {
                         if (await _ask(
                           kind == 'purchase'
-                              ? 'Xác nhận đã nhập?'
+                              ? 'Ghi sổ phiếu nhập cũ?'
                               : 'Xác nhận đã xuất?',
                           'Sau khi xác nhận, phiếu sẽ cập nhật tồn kho, công nợ và sổ giao dịch.',
                         )) {
@@ -253,16 +256,24 @@ class _OrderManagementScreenState extends State<OrderManagementScreen> {
                 label: Text(busyIds.contains(doc.id)
                     ? 'Đang ghi…'
                     : kind == 'purchase'
-                        ? 'Xác nhận đã nhập'
+                        ? 'Ghi sổ phiếu cũ'
                         : 'Xác nhận đã xuất'),
               ),
             ]),
-          ] else if (rowStatus == 'confirmed')
-            Align(
-              alignment: Alignment.centerLeft,
-              child: Text(
-                  'Đã xác nhận lúc ${dateText(_orderTime(row['confirmedAt']))}'),
-            )
+          ] else if (rowStatus == 'confirmed') ...[
+            Align(alignment: Alignment.centerLeft, child: Text('Đã nhập lúc ${dateText(_orderTime(row['confirmedAt']))}')),
+            Wrap(spacing: 8,runSpacing: 6,children: [
+              OutlinedButton.icon(
+                onPressed: () async {
+                  final saved = await Navigator.push<bool>(context,MaterialPageRoute(builder:(_)=>PurchaseEditScreen(orderId:doc.id)));
+                  if(saved==true&&mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('Đã sửa phiếu và cập nhật tồn kho, công nợ.')));
+                },
+                icon: const Icon(Icons.edit_outlined),label: const Text('Sửa phiếu')),
+              if(row['documentId'] is String)
+                OutlinedButton.icon(onPressed:()=>Navigator.push(context,MaterialPageRoute(builder:(_)=>LedgerScreen(focusDocumentId:row['documentId'] as String))),
+                  icon:const Icon(Icons.assignment_return_outlined),label:const Text('Trả hàng NCC')),
+            ]),
+          ]
           else
             const Align(
                 alignment: Alignment.centerLeft, child: Text('Đã hủy phiếu')),
@@ -386,7 +397,7 @@ class _OrderManagementScreenState extends State<OrderManagementScreen> {
           Padding(
               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
               child: Wrap(spacing: 6, runSpacing: 4, children: [
-                for (final item in const {'pending':'Chờ xác nhận','confirmed':'Đã xác nhận','cancelled':'Đã hủy','all':'Tất cả'}.entries)
+                for (final item in const {'all':'Tất cả','confirmed':'Đã nhập','pending':'Phiếu cũ chưa ghi','cancelled':'Đã hủy'}.entries)
                   ChoiceChip(label: Text(item.value), selected: status == item.key,
                     onSelected: (_) => setState(() { status = item.key; selectedIds.clear(); })),
               ])),
@@ -460,7 +471,7 @@ class _OrderManagementScreenState extends State<OrderManagementScreen> {
                       padding: const EdgeInsets.symmetric(
                           horizontal: 12, vertical: 4),
                       child: Row(children: [
-                        Text('Đã chọn ${selectedIds.length} phiếu'),
+                        Text('Đã chọn ${selectedIds.length} phiếu cũ'),
                         const Spacer(),
                         TextButton(
                             onPressed: () => setState(selectedIds.clear),
@@ -470,7 +481,7 @@ class _OrderManagementScreenState extends State<OrderManagementScreen> {
                                 ? null
                                 : () => _confirmSelected(rows),
                             icon: const Icon(Icons.done_all),
-                            label: const Text('Xác nhận đã nhập/xuất')),
+                            label: const Text('Ghi sổ phiếu cũ')),
                       ]),
                     ),
                   ),

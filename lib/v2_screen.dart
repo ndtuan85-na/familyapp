@@ -14,6 +14,8 @@ import 'order_management_screen.dart';
 import 'package:intl/intl.dart';
 import 'store.dart';
 import 'order_amount.dart';
+import 'sale_stock.dart';
+import 'phone_contacts_screen.dart';
 
 class BookkeepingScreen extends StatefulWidget {
   const BookkeepingScreen({super.key, required this.initialKind});
@@ -33,7 +35,11 @@ class _BookkeepingState extends State<BookkeepingScreen> {
   String? _formOwner, _formHousehold;
   StreamSubscription<QuerySnapshot<Map<String, dynamic>>>? _historySub;
   StreamSubscription<void>? _cacheSub;
-  Stream<QuerySnapshot<Map<String, dynamic>>>? _productsStream, _stockStream, _customersStream, _suppliersStream;
+  StreamSubscription<QuerySnapshot<Map<String,dynamic>>>? _stockSub;
+  Map<String,int>? _liveStock;
+  bool _stockFromCache = true;
+  Map<String,int> get _stockQuantities => _liveStock ?? _cachedStock;
+  Stream<QuerySnapshot<Map<String, dynamic>>>? _productsStream, _customersStream, _suppliersStream;
   List<_MasterRecord> _cachedProducts = [];
   List<_MasterRecord> _cachedCustomers = [];
   List<_MasterRecord> _cachedSuppliers = [];
@@ -43,7 +49,7 @@ class _BookkeepingState extends State<BookkeepingScreen> {
   final Set<String> _previouslyPurchased = {};
   final Map<String, int> _customerPurchases = {};
   final Map<String, int> _customerLastSale = {};
-  DateTime scheduledAt = DateTime.now().add(const Duration(hours: 1));
+  late DateTime scheduledAt = kind == 'purchase' ? DateTime.now() : DateTime.now().add(const Duration(hours:1));
   String operationKey = const Uuid().v4();
   final lines = <LineDraft>[LineDraft()];
   final paid = TextEditingController(text: '0'),
@@ -61,7 +67,19 @@ class _BookkeepingState extends State<BookkeepingScreen> {
       return;
     }
     _productsStream = FamilyApi.collection('products').snapshots();
-    _stockStream = FamilyApi.collection('stock').snapshots();
+    if(kind=='sale') {
+      _stockSub=FamilyApi.collection('stock').snapshots(includeMetadataChanges:true).listen((snapshot) {
+        if(!mounted) return;
+        setState(() {
+          _stockFromCache=snapshot.metadata.isFromCache;
+          // A server-confirmed empty snapshot is authoritative; never revive old stock.
+          if(!snapshot.metadata.isFromCache||snapshot.docs.isNotEmpty) {
+            _liveStock={for(final d in snapshot.docs)d.id:(d.data()['qtyMilli'] as num?)?.toInt()??0};
+          }
+        });
+      },onError:(_){if(mounted)setState(()=>_stockFromCache=true);});
+    }
+
     _customersStream = FamilyApi.collection('customers').snapshots();
     _suppliersStream = FamilyApi.collection('suppliers').snapshots();
     _historySub =
@@ -112,6 +130,7 @@ class _BookkeepingState extends State<BookkeepingScreen> {
     discount.dispose();
     _historySub?.cancel();
     _cacheSub?.cancel();
+    _stockSub?.cancel();
     for (final l in lines) l.dispose();
     super.dispose();
   }
@@ -219,21 +238,60 @@ class _BookkeepingState extends State<BookkeepingScreen> {
     };
   }
 
+  Map<String,int> _draftDemand() {
+    final valid=<Map<String,dynamic>>[];
+    for(final l in lines) {
+      if(l.product==null)continue;
+      try {
+        final q=parseOrderQuantity(l.qty.text,'Số lượng');
+        final f=parseOrderQuantity(l.factor.text,'Hệ số');
+        orderBaseMilli(q,f);
+        valid.add({'productId':l.product!, 'quantityMilli':q, 'factorMilli':f});
+      } catch(_) { /* Invalid input is caught by _draftError; don't hide valid sibling rows. */ }
+    }
+    return saleDemandByProduct(valid);
+  }
+  String? _saleStockError(LineDraft l) {
+    if(kind!='sale'||l.product==null)return null;
+    try {
+      final sum=_draftDemand()[l.product]??0, available=_stockQuantities[l.product]??0;
+      return sum>available?'Tổng mặt hàng vượt tồn kho':null;
+    } catch(_) {return 'Số lượng vượt giới hạn';}
+  }
+  String _saleStockLabel(LineDraft l) {
+    final base='${l.productData?['baseUnit']??''}';
+    try {
+      final stock=_stockQuantities[l.product]??0;
+      final available=stock<0?0:stock;
+      final requested=_draftDemand()[l.product]??0;
+      return 'Tồn: ${stockQuantity(available)} $base · Tổng trong đơn: ${stockQuantity(requested)} $base';
+    } catch(_) {return 'Số lượng vượt giới hạn';}
+  }
+
   String? _draftError() {
     if (partyId == null && !(kind == 'sale' && newCustomer != null)) {
       return kind == 'purchase' ? 'Hãy chọn nhà cung cấp.' : 'Hãy chọn khách hàng.';
     }
+    if (kind == 'purchase' && scheduledAt.isAfter(DateTime.now())) return 'Ngày nhập không được ở tương lai.';
     if (lines.isEmpty || lines.length > 100) return 'Phiếu cần 1–100 mặt hàng.';
     final totals = <int>[];
+    final draftRows = <Map<String,dynamic>>[];
     for (var i = 0; i < lines.length; i++) {
       try {
         final row = _draftLine(lines[i]);
+        draftRows.add(row);
         totals.add(orderLineTotal(row['quantityMilli'] as int, row['unitPrice'] as int));
       } on StateError catch (e) {
         return 'Mặt hàng ${i + 1}: ${e.message}';
       }
     }
     try {
+      if(kind=='sale') {
+        final demand=saleDemandByProduct(draftRows);
+        requireSaleStock(demand,_stockQuantities,
+          name:(id)=>lines.firstWhere((l)=>l.product==id).productName,
+          unit:(id)=>'${lines.firstWhere((l)=>l.product==id).productData?['baseUnit']??''}');
+      }
       final gross = orderGross(totals);
       final paidAmount = parseOrderAmount(paid.text, 'Tiền đã trả');
       final feeAmount = kind == 'purchase' ? parseOrderAmount(fee.text, 'Chi phí thu mua') : 0;
@@ -241,7 +299,8 @@ class _BookkeepingState extends State<BookkeepingScreen> {
       if (kind == 'purchase' && gross <= 0) return 'Tổng tiền hàng nhập phải lớn hơn 0.';
       final due = kind == 'purchase' ? orderGross([gross, feeAmount]) : gross - discountAmount;
       if (due < 0 || paidAmount > due) return 'Tiền thanh toán hoặc giảm giá vượt tổng tiền.';
-    } on StateError catch (e) { return '${e.message}'; }
+    } on SaleStockLimit catch(e) {return e.toString().replaceFirst('SALE_STOCK_LIMIT: ','');}
+      on StateError catch (e) { return '${e.message}'; }
     return null;
   }
 
@@ -258,6 +317,7 @@ class _BookkeepingState extends State<BookkeepingScreen> {
       final payload = <String, dynamic>{
         'idempotencyKey': operationKey,
         'kind': kind,
+        if(kind=='purchase') 'receiptMode':'immediate',
         'counterpartyId': partyId,
         if (newCustomer != null && kind == 'sale') ...{
           'newCounterpartyId': '${operationKey}_customer',
@@ -276,7 +336,7 @@ class _BookkeepingState extends State<BookkeepingScreen> {
       // action in SalesDeliveryScreen, never part of save().
       message(synced
           ? (kind == 'purchase'
-              ? 'Đã lưu phiếu chờ nhập: $operationKey'
+              ? 'Đã lưu phiếu nhập và cập nhật kho: $operationKey'
               : 'Đã lưu đơn. Vào Đơn bán & giao hàng khi khách đã nhận hàng.')
           : 'Đã lưu phiếu trên thiết bị; đang chờ đồng bộ. Mã $operationKey. ${CloudSync.instance.lastSyncError ?? ''}');
       if (mounted) Navigator.pop(context);
@@ -304,7 +364,7 @@ class _BookkeepingState extends State<BookkeepingScreen> {
       } catch (_) {
         // Preserve the original error when local storage cannot be read.
       }
-      var detail = 'v0.1.11 · $e';
+      var detail = 'v0.1.14 · $e';
       if (detail.contains('not-found') || detail.contains('NOT_FOUND')) {
         detail =
             'Không tìm thấy dữ liệu cần thiết. Kiểm tra lại danh mục và khách hàng/nhà cung cấp.';
@@ -394,6 +454,27 @@ class _BookkeepingState extends State<BookkeepingScreen> {
         newCustomer = result;
         partyId = null;
       });
+  }
+
+  Future<void> _choosePhoneContact(List<_MasterRecord> docs) async {
+    final chosen=await Navigator.push<Map<String,String>>(context,MaterialPageRoute(builder:(_)=>const PhoneContactsScreen()));
+    if(chosen==null||!mounted)return;
+    if(_formOwner!=CloudSync.instance.currentUser?.uid||_formHousehold!=CloudSync.instance.householdId)return;
+    final key=contactPhoneKey(chosen['phone']??'');
+    final matches=key.isEmpty?<_MasterRecord>[]:docs.where((d)=>contactPhoneKey('${d.data['phone']??''}')==key).toList();
+    if(matches.isNotEmpty) {
+      final existing=await showDialog<String>(context:context,builder:(ctx)=>AlertDialog(
+        title:const Text('Số điện thoại đã có trong FamilyApp'),
+        content:SingleChildScrollView(child:Column(mainAxisSize:MainAxisSize.min,children:[
+          const Text('Chọn khách đã lưu để tránh tạo trùng.'),
+          for(final d in matches)ListTile(title:Text('${d.data['name']??''}'),subtitle:Text('${d.data['phone']??''}'),onTap:()=>Navigator.pop(ctx,d.id)),
+        ])),
+        actions:[TextButton(onPressed:()=>Navigator.pop(ctx),child:const Text('Quay lại'))],
+      ));
+      if(existing!=null&&mounted)setState((){partyId=existing;newCustomer=null;});
+      return;
+    }
+    if(mounted)setState((){newCustomer=chosen;partyId=null;});
   }
 
   Future<void> _chooseProduct(List<_MasterRecord> docs, int index) async {
@@ -537,7 +618,7 @@ class _BookkeepingState extends State<BookkeepingScreen> {
               stream: kind == 'sale' ? _customersStream : _suppliersStream,
               builder: (ctx, s) {
                 final remote = s.data?.docs;
-                final docs = remote != null && remote.isNotEmpty
+                final docs = remote != null && (remote.isNotEmpty || s.data?.metadata.isFromCache == false)
                     ? remote.map((d) => _MasterRecord(d.id, d.data())).toList()
                     : kind == 'sale'
                         ? _cachedCustomers
@@ -548,7 +629,7 @@ class _BookkeepingState extends State<BookkeepingScreen> {
                 final selected = docs.where((d) => d.id == partyId).toList();
                 if (kind == 'sale') {
                   final caption = newCustomer != null
-                      ? 'Khách mới: ${newCustomer!['name']} · sẽ thêm khi lưu phiếu'
+                      ? 'Khách mới: ${newCustomer!['name']} · ${newCustomer!['phone']??''}'
                       : selected.isEmpty
                           ? 'Tìm khách đã mua hoặc thêm khách mới'
                           : '${selected.first.data['name']} · ${selected.first.data['phone'] ?? ''}';
@@ -558,6 +639,9 @@ class _BookkeepingState extends State<BookkeepingScreen> {
                       label: Text(caption, overflow: TextOverflow.ellipsis),
                       onPressed: () => _chooseSaleCustomer(docs),
                     ),
+                    TextButton.icon(icon:const Icon(Icons.contacts_outlined),label:const Text('Chọn từ danh bạ điện thoại'),
+                      onPressed:()=>_choosePhoneContact(docs)),
+
                     if (s.hasError || remote == null)
                       const Align(
                           alignment: Alignment.centerLeft,
@@ -600,18 +684,20 @@ class _BookkeepingState extends State<BookkeepingScreen> {
               child: ListTile(
                   leading: const Icon(Icons.event_available_outlined),
                   title: Text(
-                      kind == 'purchase' ? 'Dự kiến nhập hàng' : 'Hẹn giao hàng'),
+                      kind == 'purchase' ? 'Ngày nhập hàng' : 'Hẹn giao hàng'),
                   subtitle: Text(
                       DateFormat('dd/MM/yyyy · HH:mm').format(scheduledAt)),
                   trailing: const Icon(Icons.edit_calendar_outlined),
                   onTap: _pickSchedule)),
-          const Padding(padding: EdgeInsets.only(bottom: 8), child: Text('Tồn kho và công nợ chỉ cập nhật sau khi xác nhận phiếu.', style: TextStyle(fontSize: 12))),
+          Padding(padding: const EdgeInsets.only(bottom: 8), child: Text(kind=='purchase'
+            ? 'Lưu phiếu nhập sẽ ghi kho và công nợ khi đồng bộ thành công.'
+            : 'Tồn kho và công nợ chỉ cập nhật khi xác nhận đã giao; đơn chờ chưa giữ hàng.', style: const TextStyle(fontSize:12))),
           const SizedBox(height: 12),
           StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
               stream: _productsStream,
               builder: (ctx, s) {
                 final remote = s.data?.docs;
-                final docs = remote != null && remote.isNotEmpty
+                final docs = remote != null && (remote.isNotEmpty || s.data?.metadata.isFromCache == false)
                     ? remote.map((d) => _MasterRecord(d.id, d.data())).toList()
                     : _cachedProducts;
                 if (remote == null && !_cacheLoaded)
@@ -636,17 +722,9 @@ class _BookkeepingState extends State<BookkeepingScreen> {
                     ),
                   );
                 }
-                return StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
-                  stream: _stockStream,
-                  builder: (context, stockSnapshot) {
-                    final stockDocs = stockSnapshot.data?.docs ?? [];
-                    final quantities = stockSnapshot.hasData &&
-                            stockDocs.isNotEmpty
-                        ? {
-                            for (final d in stockDocs)
-                              d.id: (d.data()['qtyMilli'] as num?)?.toInt() ?? 0
-                          }
-                        : _cachedStock;
+                return Builder(
+                  builder: (context) {
+                    final quantities = _stockQuantities;
                     final selectableDocs = kind == 'sale'
                         ? docs
                             .where((d) =>
@@ -705,6 +783,8 @@ class _BookkeepingState extends State<BookkeepingScreen> {
                                   const SizedBox(height: 12),
                                   if (lines[i].product != null) ...[
                                   _unitFields(lines[i]),
+                                  if(kind=='sale') Padding(padding:const EdgeInsets.only(top:6),child:Align(alignment:Alignment.centerLeft,
+                                    child:Text(_saleStockLabel(lines[i]),style:TextStyle(color:_saleStockError(lines[i])==null?Theme.of(context).colorScheme.primary:Theme.of(context).colorScheme.error,fontWeight:FontWeight.w600)))),
                                   const SizedBox(height: 12),
                                   LayoutBuilder(builder: (context, constraints) {
                                     final fields = [
@@ -712,7 +792,7 @@ class _BookkeepingState extends State<BookkeepingScreen> {
                                         controller: lines[i].qty,
                                         keyboardType: const TextInputType.numberWithOptions(decimal: true),
                                         onChanged: (_) => setState(() {}),
-                                        decoration: const InputDecoration(labelText: 'Số lượng'),
+                                        decoration: InputDecoration(labelText: 'Số lượng',errorText:_saleStockError(lines[i])),
                                       ),
                                       TextField(
                                         controller: lines[i].price,
@@ -745,14 +825,14 @@ class _BookkeepingState extends State<BookkeepingScreen> {
                                 ]))),
                       if (kind == 'sale' &&
                           selectableDocs.isEmpty &&
-                          (stockSnapshot.hasData || _cacheLoaded))
+                          (_liveStock != null || _cacheLoaded))
                         const Padding(
                             padding: EdgeInsets.all(12),
                             child: Text(
                                 'Chưa có hải sản nào vừa được nhập và còn tồn.')),
                       if (s.hasError ||
                           remote == null ||
-                          stockSnapshot.hasError)
+                          (kind=='sale' && _stockFromCache))
                         const Align(
                             alignment: Alignment.centerLeft,
                             child: Text(

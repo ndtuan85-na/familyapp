@@ -62,7 +62,7 @@ class _PendingSyncScreenState extends State<PendingSyncScreen> {
     if (op.type == 'createExpense')
       return '${p['category'] ?? 'Chi phí'} · ${p['amountVnd'] ?? 0} đ';
     if (op.type == 'settlement')
-      return '${p['kind'] == 'collect' ? 'Thu khách' : 'Trả NCC'} · ${p['amountVnd'] ?? 0} đ';
+      return '${p['kind'] == 'collect' ? 'Thu khách' : 'Trả NCC'} · ${p['amountVnd'] ?? 0} đ · đối tác ${p['counterpartyId'] ?? ''}';
     if (op.type == 'saleReturn' || op.type == 'purchaseReturn') {
       final rows = (p['lines'] as List? ?? const []).length;
       return '${op.type == 'saleReturn' ? 'Khách trả' : 'Trả NCC'} · $rows dòng · phiếu gốc ${p['originalId'] ?? ''}';
@@ -70,11 +70,36 @@ class _PendingSyncScreenState extends State<PendingSyncScreen> {
     return 'Mã phiếu ${p['orderId'] ?? op.id}';
   }
 
+  bool _stockRejected(PendingOperation op)=>
+      (op.lastError??'').contains('SALE_STOCK_LIMIT:')&&
+      ((op.type=='createOrder'&&op.payload['kind']=='sale')||op.type=='confirmOrder');
+
+  bool _settlementRejected(PendingOperation op)=>op.type=='settlement'&&(op.lastError??'').contains('SETTLEMENT_LIMIT:');
+
+  Future<void> _discard(PendingOperation op) async {
+    final ok=await showDialog<bool>(context:context,builder:(ctx)=>AlertDialog(
+      title:const Text('Bỏ thao tác bị từ chối?'),
+      content:Text(_settlementRejected(op)?'Chỉ bỏ yêu cầu thu/trả chưa được ghi trên máy chủ nếu nhập nhầm hoặc đã đối soát và ghi nhận đúng ở phiếu khác. Nếu tiền thật đã trả/thu nhưng chưa ghi nhận, hãy giữ lại để xử lý.':op.type=='confirmOrder'?'Chỉ bỏ yêu cầu xác nhận giao hàng chờ gửi; đơn vẫn còn trên máy chủ.':'Chỉ bỏ phiếu bán chưa được máy chủ nhận vì vượt tồn. Sau đó tạo lại với số lượng đúng.'),
+      actions:[TextButton(onPressed:()=>Navigator.pop(ctx,false),child:const Text('Giữ lại')),FilledButton(onPressed:()=>Navigator.pop(ctx,true),child:const Text('Bỏ thao tác'))],
+    ));
+    if(ok!=true||!mounted)return;
+    setState(()=>retrying=true);
+    try{if(_settlementRejected(op)){await CloudSync.instance.discardSettlementRejectedOperation(op.id);}else{await CloudSync.instance.discardStockRejectedOperation(op.id);}}
+    catch(e){if(mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text('$e')));}
+    finally{if(mounted)setState(()=>retrying=false);}
+  }
+
   Future<void> _retry() async {
     if (retrying) return;
     setState(() => retrying = true);
     try {
-      final completed = await CloudSync.instance.sync();
+      final pending=await _allPending();
+      if(pending.any(_settlementRejected)){
+        if(!mounted)return;
+        final ok=await showDialog<bool>(context:context,builder:(ctx)=>AlertDialog(title:const Text('Đối soát phiếu thu/trả'),content:const Text('Có phiếu bị từ chối. Chỉ thử lại nếu đã đối chiếu khoản tiền thật và chắc chắn chưa ghi bằng phiếu khác.'),actions:[TextButton(onPressed:()=>Navigator.pop(ctx,false),child:const Text('Quay lại')),FilledButton(onPressed:()=>Navigator.pop(ctx,true),child:const Text('Thử lại'))]));
+        if(ok!=true)return;
+      }
+      final completed = await CloudSync.instance.sync(retryRejectedSettlement:true);
       if (mounted)
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(
           content: Text(completed > 0
@@ -143,6 +168,7 @@ class _PendingSyncScreenState extends State<PendingSyncScreen> {
                     subtitle: Text(
                         '${_summary(op)}\nĐã thử ${op.attempts} lần · lưu ${DateFormat('dd/MM/yyyy HH:mm').format(DateTime.parse(op.createdAt).toLocal())}${op.lastError == null ? '' : '\nLỗi gần nhất: ${op.lastError}'}'),
                     isThreeLine: true,
+                    trailing: (_stockRejected(op)||_settlementRejected(op))?TextButton(onPressed:retrying?null:()=>_discard(op),child:const Text('Bỏ thao tác')):null,
                   )),
               ]);
             },

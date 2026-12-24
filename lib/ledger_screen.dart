@@ -4,9 +4,11 @@ import 'package:uuid/uuid.dart';
 
 import 'cloud_sync.dart';
 import 'v2_api.dart';
+import 'balance_screen.dart';
 
 class LedgerScreen extends StatefulWidget {
-  const LedgerScreen({super.key});
+  const LedgerScreen({super.key, this.focusDocumentId});
+  final String? focusDocumentId;
 
   @override
   State<LedgerScreen> createState() => _LedgerScreenState();
@@ -15,13 +17,11 @@ class LedgerScreen extends StatefulWidget {
 class _LedgerScreenState extends State<LedgerScreen> {
   bool busy = false;
   final quantity = TextEditingController();
-  final money = TextEditingController();
   final reason = TextEditingController();
 
   @override
   void dispose() {
     quantity.dispose();
-    money.dispose();
     reason.dispose();
     super.dispose();
   }
@@ -31,37 +31,12 @@ class _LedgerScreenState extends State<LedgerScreen> {
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
   }
 
-  Future<void> _collect(QueryDocumentSnapshot<Map<String, dynamic>> doc) async {
-    if (busy) return;
-    final row = doc.data();
-    final kind = row['kind'] == 'sale' ? 'collect' : 'paySupplier';
-    final amount = int.tryParse(money.text.trim());
-    final due = (row['dueVnd'] as num?)?.toInt() ?? 0;
-    if (amount == null || amount <= 0 || amount > due) {
-      _message('Số tiền phải lớn hơn 0 và không vượt công nợ phiếu ($due đ).');
-      return;
-    }
-    setState(() => busy = true);
-    try {
-      final id = const Uuid().v4();
-      final synced = await CloudSync.instance.queueAndSync(
-          'settlement',
-          {
-            'idempotencyKey': id,
-            'kind': kind,
-            'counterpartyId': row['counterpartyId'],
-            'amountVnd': amount,
-          },
-          id: id);
-      _message(synced
-          ? 'Đã ghi thu/chi $amount đ, ưu tiên công nợ cũ nhất.'
-          : 'Đã lưu phiếu thu/trả trên thiết bị, sẽ đồng bộ khi có mạng.');
-      money.clear();
-    } catch (error) {
-      _message('Không thể thanh toán: $error');
-    } finally {
-      if (mounted) setState(() => busy = false);
-    }
+  void _collect(QueryDocumentSnapshot<Map<String, dynamic>> doc) {
+    final row=doc.data();
+    Navigator.push(context,MaterialPageRoute(builder:(_)=>PartyDebtScreen(
+      partyId:'${row['counterpartyId']}',partyName:'${row['counterpartyName']??row['counterpartyId']}',
+      customer:row['kind']=='sale',
+    )));
   }
 
   Future<void> _returnGoods(
@@ -180,28 +155,16 @@ class _LedgerScreenState extends State<LedgerScreen> {
   Widget build(BuildContext context) => Scaffold(
         appBar: AppBar(title: const Text('Sổ phiếu, thu tiền và trả hàng')),
         body: Column(children: [
-          Padding(
-            padding: const EdgeInsets.all(12),
-            child: TextField(
-              controller: money,
-              keyboardType: TextInputType.number,
-              decoration: const InputDecoration(
-                border: OutlineInputBorder(),
-                labelText: 'Số tiền thu/trả nợ (VND)',
-              ),
-            ),
-          ),
           const Padding(
             padding: EdgeInsets.all(8),
             child: Text(
-                'Hoàn/trả hàng tạo chứng từ riêng, không xóa phiếu gốc. Phần tiền được đối trừ công nợ trước; phiếu thu/trả nợ ưu tiên chứng từ cũ nhất.'),
+                'Hoàn/trả hàng tạo chứng từ riêng, không xóa phiếu gốc. Phần tiền được đối trừ công nợ trước; thu/trả tiền thực hiện theo tổng công nợ từng đối tác.'),
           ),
           Expanded(
             child: StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
-              stream: FamilyApi.collection('documents')
-                  .orderBy('createdAt', descending: true)
-                  .limit(100)
-                  .snapshots(),
+              stream: widget.focusDocumentId == null
+                  ? FamilyApi.collection('documents').orderBy('createdAt', descending: true).limit(100).snapshots()
+                  : FamilyApi.collection('documents').where(FieldPath.documentId, isEqualTo: widget.focusDocumentId).snapshots(),
               builder: (context, snapshot) {
                 if (snapshot.hasError)
                   return Center(child: Text('${snapshot.error}'));
@@ -270,7 +233,7 @@ class _LedgerScreenState extends State<LedgerScreen> {
                                       onPressed:
                                           busy ? null : () => _collect(doc),
                                       child: Text(
-                                          sale ? 'Thu tiền' : 'Trả tiền NCC')),
+                                          sale ? 'Công nợ khách' : 'Công nợ NCC')),
                                 if (available)
                                   FilledButton.tonalIcon(
                                     onPressed:

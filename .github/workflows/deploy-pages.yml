@@ -49,7 +49,8 @@ jobs:
         run: |
           python3 tool/pwa_contract_test.py
           python3 tool/sale_workflow_contract_test.py
-          node --test tool/pwa_update_test.cjs
+          python3 tool/debt_contract_test.py
+          node --test tool/pwa_update_test.cjs tool/contact_picker_test.cjs
 
       - name: Run Flutter unit tests
         run: flutter test

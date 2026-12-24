@@ -32,21 +32,29 @@ Future<void> main() async {
     final orders = FamilyApi.collection('orders');
     final docs = FamilyApi.collection('documents');
     final purchase = <String, dynamic>{
-      'idempotencyKey':'purchase_smoke_001', 'kind':'purchase',
+      'idempotencyKey':'purchase_smoke_001', 'kind':'purchase','receiptMode':'immediate',
       'counterpartyId':'s1','scheduledAt':'2026-01-01T10:00:00Z',
-      'paidVnd':400000,'feeVnd':0,'discountVnd':0,
-      'lines':[{'productId':'p1','unit':'kg','quantityMilli':5000,
+      'paidVnd':300000,'feeVnd':0,'discountVnd':0,
+      'lines':[{'productId':'p1','unit':'kg','quantityMilli':4000,
         'factorMilli':1000, 'unitPrice':80000,'salePriceVnd':100000}],
     };
     check(await sync.queueAndSync('createOrder', purchase, id:'purchase_smoke_001'), 'Purchase queue sync: ${sync.lastSyncError}');
-    check((await orders.doc('purchase_smoke_001').get()).data()?['status']=='pending', 'Purchase pending');
-    check(!(await stock.get()).exists, 'Pending must not change stock');
+    check((await orders.doc('purchase_smoke_001').get()).data()?['status']=='confirmed', 'Purchase posted on save');
+    check((await stock.get()).data()?['qtyMilli']==4000, 'Purchase stock immediately');
+    check((await balance.doc('supplier_s1').get()).data()?['balanceVnd']==20000, 'Purchase debt immediately');
     await FamilyApi.createOrder(purchase);
-    check(await sync.queueOrderAction('confirmOrder','purchase_smoke_001'), 'Confirm purchase: ${sync.lastSyncError}');
-    await FamilyApi.confirmOrder('purchase_smoke_001');
-    check((await stock.get()).data()?['qtyMilli']==5000, 'Purchase quantity once');
-    check((await stock.get()).data()?['valueVnd']==400000, 'Purchase value once');
-    check((await balance.doc('supplier_s1').get()).data()?['balanceVnd']==0, 'Supplier debt');
+    check((await stock.get()).data()?['qtyMilli']==4000, 'Purchase retry not duplicated');
+    final editable=await FamilyApi.purchaseForEdit('purchase_smoke_001');
+    check((editable['revision']??0)==0,'Initial revision');
+    final correction=<String,dynamic>{...purchase,'editId':'test_revision_001','revision':0,'paidVnd':400000,
+      'lines':[{'productId':'p1','unit':'kg','quantityMilli':5000,'factorMilli':1000,'unitPrice':80000,'salePriceVnd':100000}]};
+    await FamilyApi.editPurchase('purchase_smoke_001',correction);
+    await FamilyApi.editPurchase('purchase_smoke_001',correction);
+    check((await stock.get()).data()?['qtyMilli']==5000, 'Edit adjusts quantity once');
+    check((await stock.get()).data()?['valueVnd']==400000, 'Edit adjusts value once');
+    check((await balance.doc('supplier_s1').get()).data()?['balanceVnd']==0, 'Edit adjusts supplier debt');
+    check((await orders.doc('purchase_smoke_001').get()).data()?['revision']==1, 'Edit revision once');
+    check((await docs.doc('purchase_smoke_001_edit_test_revision_001').get()).exists,'Edit audit exists');
     final firstUid = sync.currentUser!.uid;
     await sync.logout();
     await sync.login('partner@example.test', 'test-only-password');
@@ -60,6 +68,16 @@ Future<void> main() async {
       'lines':[{'productId':'p1','unit':'kg','quantityMilli':1000,'factorMilli':1000,'unitPrice':100000},
                {'productId':'p1','unit':'kg','quantityMilli':1000,'factorMilli':1000,'unitPrice':100000}],
     };
+    var stockRejected=false;
+    try {
+      await FamilyApi.createOrder({...sale,'idempotencyKey':'sale_overstock_test','lines':[
+        {'productId':'p1','unit':'kg','quantityMilli':3000,'factorMilli':1000,'unitPrice':100000},
+        {'productId':'p1','unit':'kg','quantityMilli':3000,'factorMilli':1000,'unitPrice':100000},
+      ]});
+    } catch(e) {stockRejected=e.toString().contains('SALE_STOCK_LIMIT:');}
+    check(stockRejected,'Duplicate lines totaling 6 kg cannot be saved against 5 kg');
+    check(!(await orders.doc('sale_overstock_test').get(const GetOptions(source:Source.server))).exists,'Rejected sale not created');
+    check((await stock.get(const GetOptions(source:Source.server))).data()?['qtyMilli']==5000,'Rejected sale leaves stock intact');
     check(await sync.queueAndSync('createOrder',sale,id:'sale_smoke_001'), 'Sale queue sync: ${sync.lastSyncError}');
     final pendingSale = (await orders.doc('sale_smoke_001').get(const GetOptions(source: Source.server))).data()!;
     check(pendingSale['status']=='pending' && pendingSale['counterpartyPhone']=='0000000000' && pendingSale['deliveryNote']=='Test-only delivery', 'Pending sale contact snapshot and note');
@@ -85,6 +103,44 @@ Future<void> main() async {
     await FamilyApi.confirmOrder('sale_smoke_001');
     check((await stock.get(const GetOptions(source: Source.server))).data()?['qtyMilli']==3000, 'Both members can see sale, duplicate confirm cannot double deduct');
     check((await balance.doc('customer_c1').get(const GetOptions(source: Source.server))).data()?['balanceVnd']==100000, 'Duplicate confirm cannot double debt');
+    var editDenied=false;
+    try { await FamilyApi.editPurchase('purchase_smoke_001',{...correction,'editId':'test_revision_after_sale','revision':1}); }
+    on StateError { editDenied=true; }
+    check(editDenied,'Purchase locked after sale');
+    check((await stock.get()).data()?['qtyMilli']==3000,'Rejected edit leaves stock unchanged');
+    await FamilyApi.returnPurchase({'idempotencyKey':'purchase_return_smoke_001','originalId':'purchase_smoke_001_posted',
+      'lines':[{'index':0,'quantityMilli':1000,'reason':'Test-only return'}]});
+    check((await stock.get()).data()?['qtyMilli']==2000,'Return to supplier reduces available stock');
+    check((await docs.doc('purchase_return_smoke_001').get()).data()?['kind']=='purchaseReturn','Separate return document');
+    // The same customer has two delivered invoices. One weekly receipt spans both.
+    final weeklySale={...sale,'idempotencyKey':'sale_weekly_002','paidVnd':0,'lines':[
+      {'productId':'p1','unit':'kg','quantityMilli':1000,'factorMilli':1000,'unitPrice':100000}
+    ]};
+    await FamilyApi.createOrder(weeklySale);
+    await FamilyApi.confirmOrder('sale_weekly_002');
+    check((await balance.doc('customer_c1').get()).data()?['balanceVnd']==200000,'Two sale debts aggregate');
+    final weeklyReceipt=<String,dynamic>{'idempotencyKey':'weekly_receipt_001','kind':'collect','counterpartyId':'c1','amountVnd':150000,'paymentMethod':'Chuyển khoản'};
+    await FamilyApi.recordSettlement(weeklyReceipt);
+    await FamilyApi.recordSettlement(weeklyReceipt);
+    final receipt=(await docs.doc('weekly_receipt_001').get()).data()!;
+    check((receipt['allocations'] as List).length==2&&receipt['previousBalanceVnd']==200000&&receipt['remainingBalanceVnd']==50000,'One receipt allocated over two debts');
+    check((await balance.doc('customer_c1').get()).data()?['balanceVnd']==50000,'Duplicate receipt not charged twice');
+    check((await docs.doc('sale_smoke_001_posted').get()).data()?['dueVnd']==0,'Old invoice first');
+    check((await docs.doc('sale_weekly_002_posted').get()).data()?['dueVnd']==50000,'New invoice remainder');
+    var overpaymentDenied=false;
+    try{await FamilyApi.recordSettlement({...weeklyReceipt,'idempotencyKey':'weekly_overpayment_001','amountVnd':51000});}catch(e){overpaymentDenied=e.toString().contains('SETTLEMENT_LIMIT:');}
+    check(overpaymentDenied,'Overpayment blocked');
+    check(!(await docs.doc('weekly_overpayment_001').get()).exists,'Rejected receipt not posted');
+    final supplierPurchase={...purchase,'idempotencyKey':'supplier_weekly_001','paidVnd':0,'lines':[
+      {'productId':'p1','unit':'kg','quantityMilli':1000,'factorMilli':1000,'unitPrice':80000}
+    ]};
+    await FamilyApi.createOrder(supplierPurchase);
+    final supplierId=purchase['counterpartyId'];
+    final supplierBefore=(await balance.doc('supplier_$supplierId').get()).data()!['balanceVnd'] as int;
+    final supplierReceipt=<String,dynamic>{'idempotencyKey':'supplier_pay_001','kind':'paySupplier','counterpartyId':supplierId,'amountVnd':50000};
+    await FamilyApi.recordSettlement(supplierReceipt);
+    await FamilyApi.recordSettlement(supplierReceipt);
+    check((await balance.doc('supplier_$supplierId').get()).data()?['balanceVnd']==supplierBefore-50000,'Supplier paid once');
     var denied = false;
     try {
       await FirebaseFirestore.instance.collection('households').doc('other_household').collection('stock').doc('p1').get(const GetOptions(source: Source.server));

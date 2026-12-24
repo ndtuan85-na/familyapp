@@ -3,6 +3,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/services.dart';
 import 'cloud_sync.dart';
 import 'order_amount.dart';
+import 'sale_stock.dart';
 
 class FamilyApi {
   static String get household =>
@@ -101,6 +102,7 @@ class FamilyApi {
       }
       return {'id': id, 'status': saved.data()?['status']};
     }
+    final immediatePurchase = kind == 'purchase' && payload['receiptMode'] == 'immediate';
     final partyKind = kind == 'purchase' ? 'suppliers' : 'customers';
     final newParty = payload['newCounterparty'] is Map
         ? Map<String, dynamic>.from(payload['newCounterparty'] as Map)
@@ -136,6 +138,7 @@ class FamilyApi {
         fee = _int(payload['feeVnd'] ?? 0, 'Chi phí nhập'),
         discount = _int(payload['discountVnd'] ?? 0, 'Chiết khấu');
     final gross = orderGross(lines.map((l) => l['total'] as int));
+    if (kind == 'purchase' && discount != 0) throw StateError('Phiếu nhập không có chiết khấu bán.');
     if (kind == 'purchase' && gross <= 0) throw StateError('Tổng tiền hàng nhập phải lớn hơn 0.');
     if (kind == 'purchase' && paid > orderGross([gross, fee]))
       throw StateError('Tiền trả vượt tổng tiền nhập.');
@@ -163,6 +166,17 @@ class FamilyApi {
         }
         _validateProductLine(line, products[productId]!);
       }
+      if (kind == 'sale') {
+        final demand = saleDemandByProduct(lines);
+        final available = <String,int>{};
+        for(final pid in demand.keys) {
+          final snap=await tx.get(scopedDoc('stock',pid));
+          available[pid]=_int(snap.data()?['qtyMilli']??0,'Tồn kho');
+        }
+        requireSaleStock(demand,available,
+            name:(id)=>'${products[id]!['name']??id}',
+            unit:(id)=>'${products[id]!['baseUnit']??''}');
+      }
       checkSession();
       if (!partySnap.exists) {
         if (newParty == null || kind != 'sale') {
@@ -179,39 +193,232 @@ class FamilyApi {
       }
       final savedPartyName = '${partySnap.data()?['name'] ?? partyName}';
       final names = {for (final e in products.entries) e.key: e.value['name']};
-      final cooked = lines
-          .map((l) => {...l, 'productName': names[l['productId']]})
-          .toList();
-      tx.set(ref, {
-        'kind': kind,
-        'counterpartyId': partyId,
-        'counterpartyName': savedPartyName,
+      final cooked = lines.map((l) => {...l, 'productName': names[l['productId']]}).toList();
+      final order = <String,dynamic>{
+        'kind': kind, 'counterpartyId': partyId, 'counterpartyName': savedPartyName,
         if (kind == 'sale') ...{
           'counterpartyPhone': '${partySnap.data()?['phone'] ?? newParty?['phone'] ?? ''}'.trim(),
           'counterpartyAddress': '${partySnap.data()?['address'] ?? newParty?['address'] ?? ''}'.trim(),
           if (deliveryNote.isNotEmpty) 'deliveryNote': deliveryNote,
         },
-        'lines': cooked,
-        'paidVnd': paid,
-        'feeVnd': fee,
-        'discountVnd': discount,
-        'grossVnd': gross,
-        'scheduledAt': Timestamp.fromDate(at.toUtc()),
-        'status': 'pending',
-        'reminderSent': false,
-        'overdueSent': false,
-        'createdBy': actor,
-        'createdAt': FieldValue.serverTimestamp()
-      });
-      final notice = scopedDoc('notifications', '${id}_created');
-      tx.set(
-          notice,
-          _notice(
-              kind == 'purchase' ? 'Phiếu chờ nhập mới' : 'Đơn chưa giao mới',
-              '$savedPartyName: $gross đ · dự kiến ${at.toLocal()}',
-              'orderCreated',
-              id));
-      return {'id': id, 'status': 'pending'};
+        'lines': cooked, 'paidVnd': paid, 'feeVnd': fee, 'discountVnd': discount,
+        'grossVnd': gross, 'scheduledAt': Timestamp.fromDate(at.toUtc()),
+        'status': 'pending', 'reminderSent': false, 'overdueSent': false,
+        'createdBy': actor, 'createdAt': FieldValue.serverTimestamp()
+      };
+      if (immediatePurchase) {
+        // All reads before writes. New receipts post atomically: no intermediate pending purchase.
+        final postedRef = scopedDoc('documents', '${id}_posted');
+        final posted = await tx.get(postedRef);
+        if (posted.exists) throw StateError('Mã chứng từ đã được sử dụng.');
+        final balRef = scopedDoc('balances', 'supplier_$partyId');
+        final bal = await tx.get(balRef);
+        final stock = <String, Map<String,dynamic>>{};
+        for (final pid in products.keys) {
+          final snap = await tx.get(scopedDoc('stock', pid));
+          stock[pid] = snap.data() ?? {};
+        }
+        final rows = _purchaseCostRows(cooked, fee, gross);
+        final contributions = _purchaseContributions(rows);
+        final due = gross + fee - paid;
+        final nextBalance = orderGross([_int(bal.data()?['balanceVnd'] ?? 0, 'Công nợ NCC'), due]);
+        final versions = <String,int>{};
+        checkSession();
+        for (final pid in products.keys) {
+          final old = stock[pid]!, delta = contributions[pid]!;
+          final nextVersion = orderGross([_int(old['version'] ?? 0, 'Phiên bản tồn'), delta['count']!]);
+          versions[pid] = nextVersion;
+          tx.set(scopedDoc('stock', pid), {
+            'qtyMilli': orderGross([_int(old['qtyMilli'] ?? 0, 'Tồn kho'), delta['qty']!]),
+            'valueVnd': orderGross([_int(old['valueVnd'] ?? 0, 'Giá trị tồn'), delta['value']!]),
+            'version': nextVersion,
+            'updatedAt': FieldValue.serverTimestamp(),
+          });
+        }
+        for (final e in _purchasePriceUpdates(cooked).entries) {
+          tx.set(scopedDoc('products', e.key), e.value, SetOptions(merge:true));
+        }
+        tx.set(balRef, {'balanceVnd':nextBalance,'updatedAt':FieldValue.serverTimestamp()}, SetOptions(merge:true));
+        tx.set(postedRef, {
+          'kind':'purchase','counterpartyId':partyId,'counterpartyName':savedPartyName,
+          'relatedId':id,'lines':rows,'feeVnd':fee,'discountVnd':0,'paidVnd':paid,'dueVnd':due,
+          'returnedMilli':<String,int>{},'status':'posted','stockVersions':versions,
+          'createdBy':actor,'createdAt':FieldValue.serverTimestamp(),'revision':0,
+          'summary':_purchaseSummary(gross,paid,due),
+        });
+        tx.set(ref, {...order,'status':'confirmed','confirmedBy':actor,
+          'confirmedAt':FieldValue.serverTimestamp(),'documentId':postedRef.id,'revision':0});
+        tx.set(scopedDoc('notifications', '${id}_created'),
+          _notice('Đã nhập hàng', '$savedPartyName: $gross đ', 'orderConfirmed', id));
+        return {'id':id,'status':'confirmed','documentId':postedRef.id};
+      }
+      tx.set(ref, order);
+      tx.set(scopedDoc('notifications', '${id}_created'),
+        _notice(kind=='purchase'?'Phiếu nhập cũ chưa ghi':'Đơn chưa giao mới', '$savedPartyName: $gross đ · dự kiến ${at.toLocal()}', 'orderCreated', id));
+      return {'id':id,'status':'pending'};
+    });
+  }
+
+  static List<Map<String,dynamic>> _purchaseCostRows(List<Map<String,dynamic>> lines,int fee,int gross) {
+    if (gross <= 0) throw StateError('Tổng tiền hàng nhập phải lớn hơn 0.');
+    var allocated = 0;
+    return List.generate(lines.length, (i) {
+      final line = lines[i];
+      final part = i == lines.length - 1 ? fee - allocated
+          : (BigInt.from(fee) * BigInt.from(line['total'] as int) ~/ BigInt.from(gross)).toInt();
+      allocated += part;
+      return {...line, 'allocatedFeeVnd':part};
+    });
+  }
+
+  static Map<String,Map<String,int>> _purchaseContributions(List<Map<String,dynamic>> rows) {
+    final result = <String,Map<String,int>>{};
+    for (final l in rows) {
+      final p = result.putIfAbsent(l['productId'] as String, () => {'qty':0,'value':0,'count':0});
+      p['qty'] = orderGross([p['qty']!,_int(l['baseMilli'],'Số lượng chuẩn',min:1)]);
+      p['value'] = orderGross([p['value']!,_int(l['total'],'Tiền hàng'),_int(l['allocatedFeeVnd'] ?? 0,'Phí')]);
+      p['count'] = p['count']! + 1;
+    }
+    return result;
+  }
+
+  static Map<String,Map<String,dynamic>> _purchasePriceUpdates(List<Map<String,dynamic>> rows) {
+    final updates = <String,Map<String,dynamic>>{};
+    for (final l in rows) {
+      final p = updates.putIfAbsent(l['productId'] as String, () => {});
+      p['lastPurchaseVnd'] = ((l['unitPrice'] as int) * 1000 / (l['factorMilli'] as int)).round();
+      final salePrice = l['salePriceVnd'];
+      if (salePrice is int && salePrice > 0) p['retailVnd'] = salePrice;
+    }
+    return updates;
+  }
+  static Map<String,dynamic> _purchaseSummary(int gross,int paid,int due) =>
+    {'grossVnd':gross,'cogsVnd':0,'paidVnd':paid,'receivableDelta':0,'payableDelta':due};
+
+  // With average-cost inventory we cannot identify a physical lot. Exact stock
+  // versions conservatively protect all subsequent stock movements (including receipts).
+  static void _checkPurchaseEdit(Map<String,dynamic> order,Map<String,dynamic> doc,
+      Map<String,Map<String,dynamic>> stocks) {
+    if (order['kind']!='purchase' || order['status']!='confirmed' ||
+        doc['kind']!='purchase' || doc['status']!='posted' ||
+        doc['counterpartyId'] != order['counterpartyId']) {
+      throw StateError('Phiếu nhập không còn hợp lệ.');
+    }
+    final returned = Map<String,dynamic>.from(doc['returnedMilli'] as Map? ?? const {});
+    if (returned.values.any((x)=>x is num && x>0)) throw StateError('Phiếu đã phát sinh trả hàng, không được sửa.');
+    final originalDue = _int(order['grossVnd'],'Tiền hàng') + _int(order['feeVnd']??0,'Chi phí') - _int(order['paidVnd']??0,'Tiền trả');
+    if (doc['dueVnd'] != originalDue) throw StateError('Phiếu đã phát sinh thanh toán công nợ, không được sửa.');
+    final versions = Map<String,dynamic>.from(doc['stockVersions'] as Map? ?? const {});
+    for (final e in stocks.entries) {
+      if (versions[e.key] == null || e.value['version'] != versions[e.key]) {
+        throw StateError('Mặt hàng đã phát sinh giao dịch tồn kho sau phiếu này. Không sửa phiếu gốc; nếu còn hàng, lập phiếu trả NCC.');
+      }
+    }
+  }
+
+  static Future<Map<String,dynamic>> purchaseForEdit(String orderId) async {
+    final actor=uid, hid=household;
+    DocumentReference<Map<String,dynamic>> ref(String c,String id) => db.collection('households').doc(hid).collection(c).doc(id);
+    final o = (await ref('orders',orderId).get(const GetOptions(source:Source.server))).data();
+    if (o==null || o['documentId'] is! String) throw StateError('Không tìm thấy chứng từ nhập.');
+    final d = (await ref('documents',o['documentId'] as String).get(const GetOptions(source:Source.server))).data();
+    if (d==null || d['relatedId']!=orderId) throw StateError('Không tìm thấy chứng từ nhập liên kết.');
+    final stocks = <String,Map<String,dynamic>>{};
+    for (final l in (d['lines'] as List).cast<Map>()) {
+      final pid = l['productId'] as String;
+      stocks[pid] = (await ref('stock',pid).get(const GetOptions(source:Source.server))).data() ?? {};
+    }
+    if(CloudSync.instance.currentUser?.uid!=actor || CloudSync.instance.householdId!=hid) throw StateError('Phiên đăng nhập đã thay đổi.');
+    _checkPurchaseEdit(o,d,stocks);
+    return o;
+  }
+
+  static Future<void> editPurchase(String orderId, Map<String,dynamic> payload) async {
+    final actor = uid, hid = household;
+    DocumentReference<Map<String,dynamic>> ref(String c,String id) =>
+        db.collection('households').doc(hid).collection(c).doc(id);
+    final expected = _int(payload['revision'],'Phiên bản sửa');
+    final editId = _text(payload['editId'],'Mã sửa',max:40);
+    if (!RegExp(r'^[A-Za-z0-9_-]+$').hasMatch(editId)) throw StateError('Mã sửa không hợp lệ.');
+    final lines = _normalizeLines(payload['lines'])['lines'] as List<Map<String,dynamic>>;
+    final paid = _int(payload['paidVnd'],'Tiền trả'), fee = _int(payload['feeVnd'],'Chi phí');
+    final gross = orderGross(lines.map((l)=>l['total'] as int));
+    final due = orderGross([gross,fee])-paid;
+    if (gross<=0 || due<0) throw StateError('Tiền hàng hoặc tiền đã trả không hợp lệ.');
+    final at = DateTime.tryParse('${payload['scheduledAt']}');
+    if (at==null || at.isAfter(DateTime.now())) throw StateError('Ngày nhập không hợp lệ hoặc ở tương lai.');
+    final party = _text(payload['counterpartyId'],'Nhà cung cấp',max:100);
+    final requestKey=jsonEncode({'revision':expected,'party':party,'date':at.toUtc().toIso8601String(),'lines':lines,'paid':paid,'fee':fee});
+    final oref = ref('orders',orderId), audit = ref('documents','${orderId}_edit_$editId');
+    await db.runTransaction<void>((tx) async {
+      if (CloudSync.instance.currentUser?.uid!=actor || CloudSync.instance.householdId!=hid) throw StateError('Phiên đăng nhập đã thay đổi.');
+      final prior = await tx.get(audit);
+      if (prior.exists) {
+        if(prior.data()?['requestKey']==requestKey && prior.data()?['createdBy']==actor) return;
+        throw StateError('Lần sửa trước đã lưu. Mở lại phiếu để sửa tiếp.');
+      }
+      final o = (await tx.get(oref)).data();
+      if (o==null || o['documentId'] is! String || (o['revision']??0)!=expected) throw StateError('Phiếu đã thay đổi. Mở lại để sửa.');
+      final dref = ref('documents',o['documentId'] as String);
+      final d = (await tx.get(dref)).data();
+      if (d==null || d['relatedId']!=orderId || (d['revision']??0)!=expected) throw StateError('Chứng từ gốc đã thay đổi hoặc không khớp.');
+      final oldLines = (d['lines'] as List).map((x)=>Map<String,dynamic>.from(x as Map)).toList();
+      if (lines.length!=oldLines.length) throw StateError('Không thêm hoặc xóa dòng hàng khi sửa phiếu đã ghi sổ.');
+      final stocks = <String,Map<String,dynamic>>{}, products = <String,Map<String,dynamic>>{};
+      final cooked = <Map<String,dynamic>>[];
+      for(var i=0;i<lines.length;i++) {
+        final l=lines[i], old=oldLines[i];
+        if (l['productId']!=old['productId'] || l['unit']!=old['unit'] || l['factorMilli']!=old['factorMilli']) {
+          throw StateError('Không đổi mặt hàng, đơn vị hay hệ số của dòng đã ghi sổ.');
+        }
+        final pid=l['productId'] as String;
+        if(!stocks.containsKey(pid)) {
+          stocks[pid]=(await tx.get(ref('stock',pid))).data()??{};
+          products[pid]=(await tx.get(ref('products',pid))).data()??(throw StateError('Mặt hàng không tồn tại.'));
+        }
+        _validateProductLine(l,products[pid]!);
+        cooked.add({...l,'productName':old['productName']??products[pid]!['name']});
+      }
+      _checkPurchaseEdit(o,d,stocks);
+      final supplier = (await tx.get(ref('suppliers',party))).data();
+      if(supplier==null) throw StateError('Không tìm thấy nhà cung cấp.');
+      final oldParty=o['counterpartyId'] as String;
+      final oldBalRef=ref('balances','supplier_$oldParty'), newBalRef=ref('balances','supplier_$party');
+      final oldBal=_int((await tx.get(oldBalRef)).data()?['balanceVnd']??0,'Công nợ NCC');
+      final newBal=party==oldParty?oldBal:_int((await tx.get(newBalRef)).data()?['balanceVnd']??0,'Công nợ NCC');
+      final oldDue=_int(d['dueVnd'],'Công nợ phiếu');
+      if(oldBal<oldDue) throw StateError('Công nợ không khớp, không thể sửa.');
+      final oldTotals=_purchaseContributions(oldLines), newRows=_purchaseCostRows(cooked,fee,gross),
+        newTotals=_purchaseContributions(newRows);
+      final versions=<String,int>{};
+      final nextStock=<String,Map<String,dynamic>>{};
+      for(final pid in stocks.keys) {
+        final x=stocks[pid]!, old=oldTotals[pid]!, next=newTotals[pid]!;
+        final currentQty=_int(x['qtyMilli'],'Tồn kho'), currentValue=_int(x['valueVnd'],'Giá trị tồn');
+        if(currentQty<old['qty']! || currentValue<old['value']!) throw StateError('Tồn kho không đủ để đảo phần nhập cũ.');
+        final quantity=orderGross([currentQty-old['qty']!,next['qty']!]);
+        final value=orderGross([currentValue-old['value']!,next['value']!]);
+        _int(quantity,'Tồn kho sau sửa'); _int(value,'Giá trị tồn sau sửa');
+        versions[pid]=orderGross([_int(x['version'],'Phiên bản tồn'),1]);
+        nextStock[pid]={'qtyMilli':quantity,'valueVnd':value,'version':versions[pid],
+          'updatedAt':FieldValue.serverTimestamp()};
+      }
+      if (CloudSync.instance.currentUser?.uid!=actor || CloudSync.instance.householdId!=hid) throw StateError('Phiên đăng nhập đã thay đổi.');
+      for(final e in nextStock.entries) { tx.set(ref('stock',e.key),e.value); }
+      // Update last import cost, never override a subsequently maintained retail price.
+      for(final e in _purchasePriceUpdates(cooked).entries) {
+        tx.set(ref('products',e.key),{'lastPurchaseVnd':e.value['lastPurchaseVnd']},SetOptions(merge:true));
+      }
+      if(party!=oldParty) tx.set(oldBalRef,{'balanceVnd':oldBal-oldDue,'updatedAt':FieldValue.serverTimestamp()},SetOptions(merge:true));
+      tx.set(newBalRef,{'balanceVnd':orderGross([party==oldParty?oldBal-oldDue:newBal,due]),'updatedAt':FieldValue.serverTimestamp()},SetOptions(merge:true));
+      final revision=expected+1, name='${supplier['name']??''}';
+      final meta={'revision':revision,'editedBy':actor,'editedAt':FieldValue.serverTimestamp()};
+      tx.update(oref,{...meta,'counterpartyId':party,'counterpartyName':name,'lines':cooked,
+        'grossVnd':gross,'feeVnd':fee,'paidVnd':paid,'scheduledAt':Timestamp.fromDate(at.toUtc())});
+      tx.update(dref,{...meta,'counterpartyId':party,'counterpartyName':name,'lines':newRows,
+        'feeVnd':fee,'paidVnd':paid,'dueVnd':due,'stockVersions':versions,'summary':_purchaseSummary(gross,paid,due)});
+      tx.set(audit,{'kind':'purchaseEditAudit','status':'audit','relatedId':orderId,'originalId':dref.id,
+        'beforeOrder':o,'beforeDocument':d,'requestKey':requestKey,'revision':revision,'createdBy':actor,'createdAt':FieldValue.serverTimestamp()});
     });
   }
 
@@ -319,15 +526,9 @@ class FamilyApi {
       var gross = 0, cogs = 0;
       final itemRows = <Map<String, dynamic>>[];
       if (kind == 'sale') {
-        final demand = <String, int>{};
-        for (final l in lines) {
-          final id = '${l['productId']}';
-          demand[id] = (demand[id] ?? 0) + (l['baseMilli'] as int);
-        }
-        for (final e in demand.entries) {
-          if ((stock[e.key]!['qtyMilli'] as int) < e.value)
-            throw StateError('Không đủ tồn kho: ${ps[e.key]!['name']}');
-        }
+        final demand=saleDemandByProduct(lines);
+        requireSaleStock(demand,{for(final e in stock.entries)e.key:e.value['qtyMilli'] as int},
+          name:(id)=>'${ps[id]!['name']??id}',unit:(id)=>'${ps[id]!['baseUnit']??''}');
         for (final l in lines) {
           final s = stock[l['productId']]!;
           final qty = s['qtyMilli'] as int,
@@ -481,17 +682,17 @@ class FamilyApi {
 
   /// A receipt is queued as an intent offline. Allocate it against the latest
   /// server debt, oldest open invoice first, when connectivity is restored.
+  static void _validateSettlementRetry(Map<String,dynamic> row,String kind,String party,int paid,String actor){
+    if(row['status']!='posted'||row['kind']!=kind||row['counterpartyId']!=party||row['paidVnd']!=paid||row['createdBy']!=actor){
+      throw StateError('Mã phiếu đã được sử dụng với dữ liệu khác. Kiểm tra lịch sử trước khi ghi lại.');
+    }
+  }
+
   static Future<Map<String, dynamic>> recordSettlement(
       Map<String, dynamic> payload) async {
-    final receiptId = _text(payload['idempotencyKey'], 'Mã phiếu', max: 120);
-    // A server write may have succeeded even if the device lost its response.
-    // Check the stable receipt id before recalculating allocations so retries
-    // cannot apply the same payment twice or fail against the reduced balance.
-    final prior = await _doc('documents', receiptId)
-        .get(const GetOptions(source: Source.server));
-    if (prior.exists) {
-      return {'id': receiptId, ...prior.data()!, 'alreadyPosted': true};
-    }
+    final actor=uid, hid=household;
+    void checkSession(){if(uid!=actor||household!=hid)throw StateError('Phiên đăng nhập đã thay đổi.');}
+    final receiptId = _text(payload['idempotencyKey'], 'Mã phiếu', max: 100);
     final kind = _text(payload['kind'], 'Loại thanh toán', max: 20);
     if (!['collect', 'paySupplier'].contains(kind)) {
       throw StateError('Loại phiếu thu/trả không hợp lệ.');
@@ -499,8 +700,15 @@ class FamilyApi {
     final party =
         _text(payload['counterpartyId'], 'Khách hàng/nhà cung cấp', max: 100);
     final amount = _int(payload['amountVnd'], 'Số tiền', min: 1);
+    final documents=db.collection('households').doc(hid).collection('documents');
+    final prior=await documents.doc(receiptId).get(const GetOptions(source:Source.server));
+    checkSession();
+    if(prior.exists){
+      _validateSettlementRetry(prior.data()!,kind,party,amount,actor);
+      return {'id':receiptId,...prior.data()!,'alreadyPosted':true};
+    }
     final expectedKind = kind == 'collect' ? 'sale' : 'purchase';
-    final docs = await collection('documents')
+    final docs = await documents
         .where('counterpartyId', isEqualTo: party)
         .get(const GetOptions(source: Source.server));
     final open = docs.docs.where((doc) {
@@ -514,7 +722,8 @@ class FamilyApi {
             (a.data()['createdAt'] as Timestamp?)?.millisecondsSinceEpoch ?? 0;
         final bt =
             (b.data()['createdAt'] as Timestamp?)?.millisecondsSinceEpoch ?? 0;
-        return at.compareTo(bt);
+        final cmp=at.compareTo(bt);
+        return cmp==0?a.id.compareTo(b.id):cmp;
       });
     var remaining = amount;
     final allocations = <Map<String, dynamic>>[];
@@ -527,13 +736,14 @@ class FamilyApi {
     }
     if (remaining > 0) {
       throw StateError(
-          'Công nợ trực tuyến còn thấp hơn số tiền đã nhập. Số tiền chênh lệch: $remaining đ.');
+          'SETTLEMENT_LIMIT: Công nợ trực tuyến còn thấp hơn số tiền đã nhập. Số tiền chênh lệch: $remaining đ.');
     }
     if (allocations.length > 100) {
       throw StateError(
-          'Khoản này cần phân bổ vào hơn 100 phiếu; hãy chia thành nhiều phiếu thu/trả.');
+          'SETTLEMENT_LIMIT: Khoản này cần phân bổ vào hơn 100 phiếu; hãy chia thành nhiều phiếu thu/trả.');
     }
-    return _postLedger({...payload, 'allocations': allocations});
+    checkSession();
+    return _postLedger({...payload, 'paidVnd':amount, 'allocations': allocations});
   }
 
   static Future<Map<String, dynamic>> operationStatus(String key) async {
@@ -832,13 +1042,17 @@ class FamilyApi {
     final fee = _int(payload['feeVnd'] ?? 0, 'Chi phí'),
         discount = _int(payload['discountVnd'] ?? 0, 'Chiết khấu');
     if (kind == 'collect' || kind == 'paySupplier') {
-      final existingRef = _doc('documents', id),
-          balRef = _doc('balances',
+      final actor=uid,hid=household;
+      DocumentReference<Map<String,dynamic>> refFor(String name,String key)=>db.collection('households').doc(hid).collection(name).doc(key);
+      void checkSession(){if(uid!=actor||household!=hid)throw StateError('Phiên đăng nhập đã thay đổi.');}
+      if(paid<=0)throw StateError('Số tiền phải lớn hơn 0.');
+      final existingRef = refFor('documents', id),
+          balRef = refFor('balances',
               '${kind == 'collect' ? 'customer' : 'supplier'}_$party'),
-          partyRef = _doc(kind == 'collect' ? 'customers' : 'suppliers', party),
-          noticeRef = _doc('notifications', '${id}_created');
+          partyRef = refFor(kind == 'collect' ? 'customers' : 'suppliers', party),
+          noticeRef = refFor('notifications', '${id}_created');
       final allocations = (payload['allocations'] as List? ?? []).cast<Map>();
-      if (allocations.isEmpty)
+      if (allocations.isEmpty || allocations.length>100)
         throw StateError('Không có phiếu công nợ để phân bổ.');
       final allocationIds = allocations.map((a) => '${a['id']}').toSet();
       if (allocationIds.length != allocations.length)
@@ -852,8 +1066,10 @@ class FamilyApi {
           max: 40);
       final note = '${payload['note'] ?? ''}'.trim();
       return db.runTransaction((tx) async {
+        checkSession();
         final exists = await tx.get(existingRef);
-        if (exists.exists)
+        if (exists.exists) {
+          _validateSettlementRetry(exists.data()!,kind,party,paid,actor);
           return {
             'id': id,
             'alreadyPosted': true,
@@ -862,12 +1078,13 @@ class FamilyApi {
                 (exists.data()?['remainingBalanceVnd'] as num?)?.toInt() ?? 0,
             'receiptNo': exists.data()?['receiptNo'] ?? receiptNo,
           };
+        }
         final bal = await tx.get(balRef), counterparty = await tx.get(partyRef);
         if (!counterparty.exists)
           throw StateError('Không tìm thấy khách hàng/nhà cung cấp.');
         final docs = <String, DocumentSnapshot<Map<String, dynamic>>>{};
         for (final a in allocations) {
-          final ref = _doc('documents', '${a['id']}');
+          final ref = refFor('documents', '${a['id']}');
           docs[ref.id] = await tx.get(ref);
         }
         final total = allocations.fold<int>(
@@ -875,7 +1092,7 @@ class FamilyApi {
         if (total != paid)
           throw StateError('Tổng phân bổ khác số tiền thu/chi.');
         var current = _int(bal.data()?['balanceVnd'] ?? 0, 'Công nợ');
-        if (current < paid) throw StateError('Số tiền vượt công nợ hiện tại.');
+        if (current < paid) throw StateError('SETTLEMENT_LIMIT: Số tiền vượt công nợ hiện tại.');
         for (final a in allocations) {
           final snap = docs['${a['id']}']!;
           final x = snap.data();
@@ -889,8 +1106,10 @@ class FamilyApi {
           if (n > due)
             throw StateError('Phân bổ vượt nợ của phiếu ${snap.id}.');
         }
+        checkSession();
+        final before=current;
         for (final a in allocations) {
-          final ref = _doc('documents', '${a['id']}'),
+          final ref = refFor('documents', '${a['id']}'),
               x = docs['${a['id']}']!.data()!;
           tx.update(ref, {
             'dueVnd': (x['dueVnd'] as num).toInt() - (a['amountVnd'] as int),
@@ -911,10 +1130,11 @@ class FamilyApi {
           'note': note,
           'allocations': allocations,
           'paidVnd': paid,
+          'previousBalanceVnd':before,
           'remainingBalanceVnd': current,
           'status': 'posted',
           'createdAt': FieldValue.serverTimestamp(),
-          'createdBy': uid
+          'createdBy': actor
         });
         tx.set(
             noticeRef,
