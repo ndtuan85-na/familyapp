@@ -22,8 +22,8 @@ jobs:
           cache: true
       - run: flutter create --platforms=web .
       - run: flutter pub get
-      - run: dart run sqflite_common_ffi_web:setup
-      - run: flutter build web --release --target tool/firebase_smoke.dart --output build/firebase-smoke
+      - run: bash tool/prepare_sqlite_web.sh
+      - run: flutter build web --release --target tool/firebase_smoke.dart --base-href /familyapp/ --output build/firebase-smoke
       - name: Install test tools
         run: |
           npm install --prefix "$RUNNER_TEMP/familyapp-test" --no-save playwright@1.56.1 firebase-tools@14.22.0

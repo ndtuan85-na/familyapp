@@ -105,12 +105,15 @@ jobs:
 
       - name: Prepare SQLite Web assets
         run: |
-          dart run sqflite_common_ffi_web:setup
+          bash tool/prepare_sqlite_web.sh
           test -s web/sqlite3.wasm
           test -s web/sqflite_sw.js
 
       - name: Build Web app
-        run: flutter build web --release
+        run: |
+          flutter build web --release
+          cmp web/sqlite3.wasm build/web/sqlite3.wasm
+          cmp web/sqflite_sw.js build/web/sqflite_sw.js
 
       - name: Save Web bundle for download
         uses: actions/upload-artifact@v6

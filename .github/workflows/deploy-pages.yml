@@ -44,7 +44,7 @@ jobs:
 
       - name: Prepare SQLite Web assets
         run: |
-          dart run sqflite_common_ffi_web:setup
+          bash tool/prepare_sqlite_web.sh
           test -s web/sqlite3.wasm
           test -s web/sqflite_sw.js
 
@@ -53,14 +53,17 @@ jobs:
 
       - name: Test SQLite in isolated Chromium before publishing
         run: |
-          flutter build web --release --target tool/sqlite_smoke.dart --output build/sqlite-smoke
+          flutter build web --release --target tool/sqlite_smoke.dart --base-href /familyapp/ --output build/sqlite-smoke
           mkdir -p "$RUNNER_TEMP/familyapp-smoke"
           npm install --prefix "$RUNNER_TEMP/familyapp-smoke" --no-save playwright@1.56.1
           "$RUNNER_TEMP/familyapp-smoke/node_modules/.bin/playwright" install --with-deps chromium
           SMOKE_PLAYWRIGHT="$RUNNER_TEMP/familyapp-smoke/node_modules/playwright" node tool/run_web_smoke.cjs
 
       - name: Build Web app
-        run: flutter build web --release --base-href /familyapp/
+        run: |
+          flutter build web --release --base-href /familyapp/
+          cmp web/sqlite3.wasm build/web/sqlite3.wasm
+          cmp web/sqflite_sw.js build/web/sqflite_sw.js
 
       - name: Configure GitHub Pages
         uses: actions/configure-pages@v5
