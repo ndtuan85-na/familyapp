@@ -36,9 +36,6 @@ jobs:
           flutter-version: "3.50.0"
           cache: true
 
-      - name: Enable Flutter web platform
-        run: flutter create --platforms=web .
-
       - name: Install Flutter packages
         run: flutter pub get
 
@@ -47,6 +44,11 @@ jobs:
           bash tool/prepare_sqlite_web.sh
           test -s web/sqlite3.wasm
           test -s web/sqflite_sw.js
+
+      - name: Verify PWA install and update contracts
+        run: |
+          python3 tool/pwa_contract_test.py
+          node --test tool/pwa_update_test.cjs
 
       - name: Run Flutter unit tests
         run: flutter test
@@ -64,6 +66,7 @@ jobs:
           flutter build web --release --base-href /familyapp/
           cmp web/sqlite3.wasm build/web/sqlite3.wasm
           cmp web/sqflite_sw.js build/web/sqflite_sw.js
+          python3 tool/pwa_contract_test.py build/web
 
       - name: Configure GitHub Pages
         uses: actions/configure-pages@v5

@@ -47,6 +47,13 @@ Future<void> main() async {
     check((await stock.get()).data()?['qtyMilli']==5000, 'Purchase quantity once');
     check((await stock.get()).data()?['valueVnd']==400000, 'Purchase value once');
     check((await balance.doc('supplier_s1').get()).data()?['balanceVnd']==0, 'Supplier debt');
+    final firstUid = sync.currentUser!.uid;
+    await sync.logout();
+    await sync.login('partner@example.test', 'test-only-password');
+    final secondUid = sync.currentUser!.uid;
+    check(firstUid != secondUid && sync.householdId == 'smoke_household', 'Distinct accounts share the same household');
+    check((await stock.get(const GetOptions(source: Source.server))).data()?['qtyMilli']==5000, 'Partner sees first member purchase');
+    check((await orders.doc('purchase_smoke_001').get()).data()?['createdBy']==firstUid, 'Purchase ownership retained');
     final sale = <String,dynamic>{
       'idempotencyKey':'sale_smoke_001','kind':'sale','counterpartyId':'c1',
       'scheduledAt':'2026-01-01T11:00:00Z','paidVnd':100000,
@@ -61,6 +68,15 @@ Future<void> main() async {
     check((await balance.doc('customer_c1').get()).data()?['balanceVnd']==100000, 'Customer debt');
     check((await docs.doc('sale_smoke_001_posted').get()).data()?['summary']['cogsVnd']==160000, 'COGS');
     check((await Store.instance.pendingOperations(uid:sync.currentUser!.uid,householdId:sync.householdId)).isEmpty,'Queue empty after ack');
+    check((await orders.doc('sale_smoke_001').get()).data()?['createdBy']==secondUid, 'Sale attributed to partner');
+    await sync.logout();
+    await sync.login('smoke@example.test', 'test-only-password');
+    check((await stock.get(const GetOptions(source: Source.server))).data()?['qtyMilli']==3000, 'First member sees partner sale');
+    var denied = false;
+    try {
+      await FirebaseFirestore.instance.collection('households').doc('other_household').collection('stock').doc('p1').get(const GetOptions(source: Source.server));
+    } on FirebaseException catch (e) { denied = e.code == 'permission-denied'; }
+    check(denied, 'Unrelated household access denied');
     report('PASS'.toJS);
   } catch (error, stack) { report('FAIL: $error\n$stack'.toJS); }
 }

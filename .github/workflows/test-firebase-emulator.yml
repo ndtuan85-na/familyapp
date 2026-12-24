@@ -20,7 +20,6 @@ jobs:
           channel: stable
           flutter-version: "3.50.0"
           cache: true
-      - run: flutter create --platforms=web .
       - run: flutter pub get
       - run: bash tool/prepare_sqlite_web.sh
       - run: flutter build web --release --target tool/firebase_smoke.dart --base-href /familyapp/ --output build/firebase-smoke

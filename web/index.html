@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <base href="$FLUTTER_BASE_HREF">
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#076f62">
+  <meta name="description" content="Quản lý nhập bán hải sản, tồn kho và công nợ của gia đình Tâm An.">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="apple-mobile-web-app-title" content="Tâm An">
+  <title>Tâm An · FamilyApp</title>
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+  <link rel="icon" type="image/png" href="favicon.png">
+  <link rel="manifest" href="manifest.json">
+  <style>
+    html, body { height: 100%; margin: 0; background: #f5f7f7; }
+    #familyapp-splash { position: fixed; inset: 0; z-index: 10; display: grid; place-content: center;
+      text-align: center; font: 16px -apple-system, BlinkMacSystemFont, sans-serif; color: #193b36;
+      background: #f5f7f7; padding: env(safe-area-inset-top) 18px env(safe-area-inset-bottom); }
+    #familyapp-splash img { display: block; margin: 0 auto 18px; border-radius: 22px; }
+    #familyapp-splash strong { font-size: 25px; letter-spacing: 2px; }
+    #familyapp-splash span { margin-top: 14px; color: #687f79; }
+    #familyapp-retry { margin: 12px auto; padding: 12px 18px; font: inherit; border: 0; border-radius: 12px; background: #076f62; color: white; }
+  </style>
+  <script src="familyapp-update.js"></script>
+</head>
+<body>
+  <div id="familyapp-splash" role="status" aria-live="polite">
+    <img src="icons/apple-touch-icon.png" alt="" width="84" height="84">
+    <strong>TÂM AN</strong>
+    <span>Đang mở sổ kinh doanh…</span>
+    <button id="familyapp-retry" type="button" hidden onclick="location.reload()">Tải lại</button>
+  </div>
+  <script>
+    setTimeout(function () {
+      const splash = document.getElementById('familyapp-splash');
+      if (splash) {
+        splash.querySelector('span').textContent = 'Đang tải lâu hơn dự kiến. Kiểm tra kết nối mạng.';
+        document.getElementById('familyapp-retry').hidden = false;
+      }
+    }, 25000);
+  </script>
+  <script src="flutter_bootstrap.js" async></script>
+</body>
+</html>

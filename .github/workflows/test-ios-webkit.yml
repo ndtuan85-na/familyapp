@@ -1,0 +1,25 @@
+name: Test PWA SQLite in WebKit (iOS-like)
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  webkit:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '22'
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: "3.50.0"
+          cache: true
+      - run: flutter pub get
+      - run: bash tool/prepare_sqlite_web.sh
+      - run: flutter build web --release --target tool/sqlite_smoke.dart --base-href /familyapp/ --output build/sqlite-smoke
+      - run: |
+          npm install --prefix "$RUNNER_TEMP/familyapp-webkit" --no-save playwright@1.56.1
+          "$RUNNER_TEMP/familyapp-webkit/node_modules/.bin/playwright" install --with-deps webkit
+          SMOKE_BROWSER=webkit SMOKE_PLAYWRIGHT="$RUNNER_TEMP/familyapp-webkit/node_modules/playwright" node tool/run_web_smoke.cjs

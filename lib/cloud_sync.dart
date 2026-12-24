@@ -2,7 +2,7 @@ import 'dart:async';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart';
-import 'package:flutter/foundation.dart' show kIsWeb;
+import 'package:flutter/foundation.dart' show kIsWeb, ValueNotifier;
 import 'firebase_options.dart';
 import 'v2_api.dart';
 import 'models.dart';
@@ -11,6 +11,7 @@ import 'store.dart';
 class CloudSync {
   CloudSync._();
   static final instance = CloudSync._();
+  final sessionRevision = ValueNotifier<int>(0);
   bool ready = false;
   String? initializationError;
   String? sessionRestoreError;
@@ -28,6 +29,18 @@ class CloudSync {
   String? lastSyncError;
   static const _writeTimeout = Duration(seconds: 10);
 
+  void _watchAuth() {
+    _authSubscription ??= FirebaseAuth.instance.authStateChanges().listen((user) {
+      if (_authUser?.uid != user?.uid) {
+        householdId = null;
+        _authUser = user;
+        sessionRevision.value++;
+      } else {
+        _authUser = user;
+      }
+    });
+  }
+
   Future<String?> initialize() async {
     try {
       // Initialize explicitly on every fresh page load. Firebase.initializeApp
@@ -43,17 +56,23 @@ class CloudSync {
       sessionRestoreError = null;
       try {
         final auth = FirebaseAuth.instance;
-        _authSubscription ??= auth.authStateChanges().listen((user) {
-          _authUser = user;
-        });
+        _watchAuth();
         final user = await auth.authStateChanges().first;
         _authUser = user;
         if (user != null) {
           try {
             await _attachMember(user.uid);
-          } catch (_) {
-            householdId = await Store.instance.householdFor(user.uid);
-            if (householdId != null) _startCacheListeners(householdId!);
+          } catch (error) {
+            if (_authUser?.uid == user.uid && error is FirebaseException &&
+                ['unavailable', 'deadline-exceeded', 'network-request-failed'].contains(error.code)) {
+              final cached = await Store.instance.householdFor(user.uid);
+              if (_authUser?.uid == user.uid) {
+                householdId = cached;
+                if (cached != null) _startCacheListeners(cached);
+              }
+            } else {
+              sessionRestoreError = '$error';
+            }
           }
         }
       } catch (e) {
@@ -66,6 +85,8 @@ class CloudSync {
       ready = false;
       initializationError = '$e';
       return 'Chưa cấu hình Firebase: $e';
+    } finally {
+      sessionRevision.value++;
     }
   }
 
@@ -81,12 +102,14 @@ class CloudSync {
     }
     try {
       sessionRestoreError = null;
+      _watchAuth();
       final credential = await FirebaseAuth.instance
           .signInWithEmailAndPassword(email: email, password: password);
       final user = credential.user;
       if (user == null) {
         throw StateError('Firebase xác thực thành công nhưng không trả về tài khoản người dùng.');
       }
+      if (_authUser?.uid != user.uid) householdId = null;
       _authUser = user;
       await _attachMember(user.uid);
     } on FirebaseAuthException catch (e) {
@@ -95,12 +118,15 @@ class CloudSync {
             'Tên miền hiện tại chưa được cấp phép. Firebase Console → Authentication → Settings → Authorized domains, thêm ndtuan85-na.github.io.');
       }
       rethrow;
+    } finally {
+      sessionRevision.value++;
     }
   }
 
   Future<void> _attachMember(String uid) async {
     final member =
         await FirebaseFirestore.instance.collection('members').doc(uid).get();
+    if (_authUser?.uid != uid) throw StateError('Phiên đăng nhập đã thay đổi.');
     final hid = member.data()?['householdId'];
     if (hid is! String || hid.isEmpty) {
       await FirebaseAuth.instance.signOut();
@@ -354,5 +380,6 @@ class CloudSync {
     _authUser = null;
     await _authSubscription?.cancel();
     _authSubscription = null;
+    sessionRevision.value++;
   }
 }

@@ -2,7 +2,8 @@
 const http = require('node:http');
 const fs = require('node:fs');
 const path = require('node:path');
-const { chromium } = require(process.env.SMOKE_PLAYWRIGHT || 'playwright');
+const { chromium, webkit } = require(process.env.SMOKE_PLAYWRIGHT || 'playwright');
+const browserType = process.env.SMOKE_BROWSER === 'webkit' ? webkit : chromium;
 const root = path.resolve(process.env.SMOKE_DIR || 'build/sqlite-smoke');
 const base = '/familyapp/';
 const mime = {'.html':'text/html','.js':'application/javascript','.wasm':'application/wasm','.json':'application/json','.css':'text/css'};
@@ -24,7 +25,7 @@ const server = http.createServer((req,res)=>{
   await new Promise((resolve,reject)=>{server.once('error',reject);server.listen(0,'127.0.0.1',resolve);});
   let browser;
   try {
-    browser = await chromium.launch({headless:true});
+    browser = await browserType.launch({headless:true});
     const page = await browser.newPage();
     const origin = 'http://127.0.0.1:'+server.address().port;
     await page.addInitScript(()=>{window.familyappSmokeReport = message => {window.__smokeResult = message;};});

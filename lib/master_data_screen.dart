@@ -54,14 +54,15 @@ class _MasterDataScreenState extends State<MasterDataScreen> {
                 controller: phone,
                 keyboardType: TextInputType.phone,
                 decoration: const InputDecoration(labelText: 'Số điện thoại')),
-            TextField(
-                controller: address,
-                textCapitalization: TextCapitalization.sentences,
-                decoration: const InputDecoration(labelText: 'Địa chỉ')),
-            if (isCustomer)
-              TextField(
-                  controller: work,
-                  decoration: const InputDecoration(labelText: 'Nơi làm việc')),
+            ExpansionTile(
+              tilePadding: EdgeInsets.zero,
+              title: const Text('Thông tin khác (không bắt buộc)'),
+              children: [
+                TextField(controller: address, textCapitalization: TextCapitalization.sentences,
+                  decoration: const InputDecoration(labelText: 'Địa chỉ')),
+                if (isCustomer) TextField(controller: work, decoration: const InputDecoration(labelText: 'Nơi làm việc')),
+              ],
+            ),
           ]),
         ),
         actions: [

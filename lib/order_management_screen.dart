@@ -10,14 +10,15 @@ DateTime? _orderTime(dynamic value) =>
     value is Timestamp ? value.toDate().toLocal() : null;
 
 class OrderManagementScreen extends StatefulWidget {
-  const OrderManagementScreen({super.key});
+  const OrderManagementScreen({super.key, this.initialKind = 'purchase'});
+  final String initialKind;
   @override
   State<OrderManagementScreen> createState() => _OrderManagementScreenState();
 }
 
 class _OrderManagementScreenState extends State<OrderManagementScreen> {
-  String kind = 'purchase';
-  String status = 'all';
+  late String kind = widget.initialKind == 'sale' ? 'sale' : 'purchase';
+  late String status = kind == 'sale' ? 'pending' : 'all';
   String dateMode = 'today';
   DateTime dateFrom = DateUtils.dateOnly(DateTime.now());
   DateTime dateTo = DateUtils.dateOnly(DateTime.now());
@@ -191,6 +192,10 @@ class _OrderManagementScreenState extends State<OrderManagementScreen> {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text('Ngày đặt: ${dateText(created)}'),
+            if (row['createdBy'] is String)
+              Text(row['createdBy'] == CloudSync.instance.currentUser?.uid ? 'Người lập: Bạn' : 'Người lập: Thành viên khác'),
+            if (row['confirmedBy'] is String)
+              Text(row['confirmedBy'] == CloudSync.instance.currentUser?.uid ? 'Xác nhận: Bạn' : 'Xác nhận: Thành viên khác'),
             Text('${lines.length} mặt hàng · Tổng ${_orderMoney(net)}'),
             if (kind == 'sale')
               Text(overdue ? 'Chưa giao · Quá giờ hẹn' : 'Chưa xuất/chưa giao'),
@@ -386,19 +391,11 @@ class _OrderManagementScreenState extends State<OrderManagementScreen> {
         if (kind == 'purchase')
           Padding(
               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
-              child: SegmentedButton<String>(
-                segments: const [
-                  ButtonSegment(value: 'all', label: Text('Tất cả')),
-                  ButtonSegment(value: 'pending', label: Text('Chờ xác nhận')),
-                  ButtonSegment(value: 'confirmed', label: Text('Đã xác nhận')),
-                  ButtonSegment(value: 'cancelled', label: Text('Đã hủy')),
-                ],
-                selected: {status},
-                onSelectionChanged: (v) => setState(() {
-                  status = v.first;
-                  selectedIds.clear();
-                }),
-              )),
+              child: Wrap(spacing: 6, runSpacing: 4, children: [
+                for (final item in const {'all':'Tất cả','pending':'Chờ xác nhận','confirmed':'Đã xác nhận','cancelled':'Đã hủy'}.entries)
+                  ChoiceChip(label: Text(item.value), selected: status == item.key,
+                    onSelected: (_) => setState(() { status = item.key; selectedIds.clear(); })),
+              ])),
         Expanded(
             child: StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
           stream: (kind == 'sale'

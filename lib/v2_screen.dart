@@ -16,18 +16,22 @@ import 'store.dart';
 import 'order_amount.dart';
 
 class BookkeepingScreen extends StatefulWidget {
-  const BookkeepingScreen({super.key});
+  const BookkeepingScreen({super.key, this.initialKind = 'sale'});
+  final String initialKind;
   @override
   State<BookkeepingScreen> createState() => _BookkeepingState();
 }
 
 class _BookkeepingState extends State<BookkeepingScreen> {
-  String kind = 'sale';
+  late String kind = widget.initialKind == 'purchase' ? 'purchase' : 'sale';
+  bool showAdjustments = false;
   String? partyId;
   Map<String, String>? newCustomer;
   bool busy = false;
+  String? _formOwner, _formHousehold;
   StreamSubscription<QuerySnapshot<Map<String, dynamic>>>? _historySub;
   StreamSubscription<void>? _cacheSub;
+  Stream<QuerySnapshot<Map<String, dynamic>>>? _productsStream, _stockStream, _customersStream, _suppliersStream;
   List<_MasterRecord> _cachedProducts = [];
   List<_MasterRecord> _cachedCustomers = [];
   List<_MasterRecord> _cachedSuppliers = [];
@@ -46,12 +50,18 @@ class _BookkeepingState extends State<BookkeepingScreen> {
   @override
   void initState() {
     super.initState();
+    _formOwner = CloudSync.instance.currentUser?.uid;
+    _formHousehold = CloudSync.instance.householdId;
     _refreshLocalCache();
     _cacheSub =
         Store.instance.changes.stream.listen((_) => _refreshLocalCache());
     if (!CloudSync.instance.ready || CloudSync.instance.householdId == null) {
       return;
     }
+    _productsStream = FamilyApi.collection('products').snapshots();
+    _stockStream = FamilyApi.collection('stock').snapshots();
+    _customersStream = FamilyApi.collection('customers').snapshots();
+    _suppliersStream = FamilyApi.collection('suppliers').snapshots();
     _historySub =
         FamilyApi.collection('documents').snapshots().listen((snapshot) {
       final purchased = <String>{};
@@ -234,6 +244,9 @@ class _BookkeepingState extends State<BookkeepingScreen> {
 
   Future<void> save() async {
     if (busy) return;
+    if (_formOwner != CloudSync.instance.currentUser?.uid || _formHousehold != CloudSync.instance.householdId) {
+      message('Phiên đăng nhập đã thay đổi. Quay lại và mở phiếu mới.'); return;
+    }
     final validation = _draftError();
     if (validation != null) { message(validation); return; }
     setState(() => busy = true);
@@ -283,7 +296,7 @@ class _BookkeepingState extends State<BookkeepingScreen> {
       } catch (_) {
         // Preserve the original error when local storage cannot be read.
       }
-      var detail = 'v0.1.7 · $e';
+      var detail = 'v0.1.8 · $e';
       if (detail.contains('not-found') || detail.contains('NOT_FOUND')) {
         detail =
             'Không tìm thấy dữ liệu cần thiết. Kiểm tra lại danh mục và khách hàng/nhà cung cấp.';
@@ -398,8 +411,61 @@ class _BookkeepingState extends State<BookkeepingScreen> {
         final lastPurchase = (data['lastPurchaseVnd'] as num?)?.round() ?? 0;
         line.price.text = '$lastPurchase';
         line.salePrice.text = '$retail';
+        line.editSalePrice = retail <= 0;
       }
     });
+  }
+
+  Widget _unitFields(LineDraft line) {
+    final product = line.productData;
+    if (product == null) return const SizedBox.shrink();
+    final base = '${product['baseUnit'] ?? 'kg'}';
+    final raw = product['units'];
+    final units = <String, int>{base: 1000};
+    if (raw is Map) {
+      for (final item in raw.entries) {
+        final key = item.key;
+        final value = item.value;
+        if (key is String && key.isNotEmpty && key != base && value is num && value.isFinite &&
+            (value == -1 || (value > 0 && value == value.round()))) {
+          units[key] = value.toInt();
+        }
+      }
+    }
+    final selected = units.containsKey(line.unit.text) ? line.unit.text : base;
+    final factor = units[selected]!;
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      if (units.length > 1)
+        DropdownButtonFormField<String>(
+          key: ValueKey(line.product), value: selected, isExpanded: true,
+          decoration: const InputDecoration(labelText: 'Đơn vị giao dịch'),
+          items: units.keys.map((unit) => DropdownMenuItem(value: unit, child: Text(unit))).toList(),
+          onChanged: (unit) {
+            if (unit == null || unit == selected) return;
+            setState(() {
+              line.unit.text = unit;
+              final configured = units[unit]!;
+              line.factor.text = configured == -1 ? '' : (configured / 1000).toStringAsFixed(configured % 1000 == 0 ? 0 : 3);
+              // A prior price per kg must never silently become price per crate.
+              if (unit != base) {
+                line.price.clear();
+              } else {
+                final amount = product[kind == 'purchase' ? 'lastPurchaseVnd' : 'retailVnd'];
+                line.price.text = '${(amount as num?)?.round() ?? 0}';
+              }
+            });
+          },
+        )
+      else
+        Text('Đơn vị: $base', style: const TextStyle(fontWeight: FontWeight.w600)),
+      if (factor == -1) ...[
+        const SizedBox(height: 10),
+        TextField(controller: line.factor, keyboardType: const TextInputType.numberWithOptions(decimal: true),
+          onChanged: (_) => setState(() {}),
+          decoration: InputDecoration(labelText: '$base thực tế / 1 $selected', helperText: 'Nhập hệ số thực tế bắt buộc')),
+      ] else if (selected != base)
+        Padding(padding: const EdgeInsets.only(top: 5), child: Text('1 $selected = ${factor / 1000} $base')),
+    ]);
   }
 
   Future<void> _pickSchedule() async {
@@ -455,8 +521,8 @@ class _BookkeepingState extends State<BookkeepingScreen> {
     final paymentInvalid =
         remaining < 0 || (kind == 'sale' && discountAmount > goodsTotal);
     return Scaffold(
-        appBar: AppBar(title: const Text('Phiếu nhiều mặt hàng')),
-        body: AbsorbPointer(absorbing: busy, child: ListView(padding: const EdgeInsets.all(16), children: [
+        appBar: AppBar(title: Text(kind == 'purchase' ? 'Tạo phiếu nhập' : 'Tạo đơn bán')),
+        body: SafeArea(top: false, bottom: false, child: AbsorbPointer(absorbing: busy, child: ListView(padding: const EdgeInsets.all(16), children: [
           Align(
               alignment: Alignment.centerRight,
               child: TextButton.icon(
@@ -483,12 +549,11 @@ class _BookkeepingState extends State<BookkeepingScreen> {
                     }
                     partyId = null;
                     newCustomer = null;
+                    showAdjustments = false;
                   })),
           const SizedBox(height: 12),
           StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
-              stream: FamilyApi.collection(
-                      kind == 'sale' ? 'customers' : 'suppliers')
-                  .snapshots(),
+              stream: kind == 'sale' ? _customersStream : _suppliersStream,
               builder: (ctx, s) {
                 final remote = s.data?.docs;
                 final docs = remote != null && remote.isNotEmpty
@@ -559,13 +624,10 @@ class _BookkeepingState extends State<BookkeepingScreen> {
                       DateFormat('dd/MM/yyyy · HH:mm').format(scheduledAt)),
                   trailing: const Icon(Icons.edit_calendar_outlined),
                   onTap: _pickSchedule)),
-          const Padding(
-              padding: EdgeInsets.only(bottom: 8),
-              child: Text(
-                  'Phiếu sẽ chờ xác nhận; tồn kho và công nợ chỉ cập nhật sau khi xác nhận hàng đã thực sự nhập/xuất.')),
+          const Padding(padding: EdgeInsets.only(bottom: 8), child: Text('Tồn kho và công nợ chỉ cập nhật sau khi xác nhận phiếu.', style: TextStyle(fontSize: 12))),
           const SizedBox(height: 12),
           StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
-              stream: FamilyApi.collection('products').snapshots(),
+              stream: _productsStream,
               builder: (ctx, s) {
                 final remote = s.data?.docs;
                 final docs = remote != null && remote.isNotEmpty
@@ -594,7 +656,7 @@ class _BookkeepingState extends State<BookkeepingScreen> {
                   );
                 }
                 return StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
-                  stream: FamilyApi.collection('stock').snapshots(),
+                  stream: _stockStream,
                   builder: (context, stockSnapshot) {
                     final stockDocs = stockSnapshot.data?.docs ?? [];
                     final quantities = stockSnapshot.hasData &&
@@ -660,46 +722,44 @@ class _BookkeepingState extends State<BookkeepingScreen> {
                                                   .bodySmall)),
                                     ),
                                   const SizedBox(height: 12),
-                                  TextField(
-                                      controller: lines[i].unit,
-                                      onChanged: (_) => setState(() {}),
-                                      decoration: InputDecoration(
-                                          labelText:
-                                              'Đơn vị (kg, con, thùng...)')),
+                                  if (lines[i].product != null) ...[
+                                  _unitFields(lines[i]),
                                   const SizedBox(height: 12),
-                                  TextField(
-                                      controller: lines[i].qty,
-                                      keyboardType: TextInputType.number,
-                                      onChanged: (_) => setState(() {}),
-                                      decoration: const InputDecoration(
-                                          labelText: 'Số lượng')),
-                                  const SizedBox(height: 12),
-                                  TextField(
-                                      controller: lines[i].factor,
-                                      onChanged: (_) => setState(() {}),
-                                      keyboardType: TextInputType.number,
-                                      decoration: const InputDecoration(
-                                          labelText:
-                                              'Số đơn vị chuẩn / 1 đơn vị bán (thực tế)')),
-                                  const SizedBox(height: 12),
-                                  TextField(
-                                      controller: lines[i].price,
-                                      keyboardType: TextInputType.number,
-                                      onChanged: (_) => setState(() {}),
-                                      decoration: InputDecoration(
-                                          labelText: kind == 'purchase'
-                                              ? 'Giá nhập (VND / đơn vị)'
-                                              : 'Giá bán (VND / đơn vị)')),
+                                  LayoutBuilder(builder: (context, constraints) {
+                                    final fields = [
+                                      TextField(
+                                        controller: lines[i].qty,
+                                        keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                                        onChanged: (_) => setState(() {}),
+                                        decoration: const InputDecoration(labelText: 'Số lượng'),
+                                      ),
+                                      TextField(
+                                        controller: lines[i].price,
+                                        keyboardType: TextInputType.number,
+                                        onChanged: (_) => setState(() {}),
+                                        decoration: InputDecoration(labelText: kind == 'purchase' ? 'Giá nhập (đ)' : 'Giá bán (đ)'),
+                                      ),
+                                    ];
+                                    if (constraints.maxWidth < 275) {
+                                      return Column(children: [fields[0], const SizedBox(height: 10), fields[1]]);
+                                    }
+                                    return Row(children: [Expanded(flex: 2, child: fields[0]), const SizedBox(width: 10), Expanded(flex: 3, child: fields[1])]);
+                                  }),
                                   if (kind == 'purchase') ...[
-                                    const SizedBox(height: 12),
-                                    TextField(
+                                    const SizedBox(height: 10),
+                                    if (!lines[i].editSalePrice)
+                                      Align(alignment: Alignment.centerLeft, child: TextButton.icon(
+                                        icon: const Icon(Icons.edit_outlined, size: 17),
+                                        label: Text('Giá bán hiện tại: ${_formatVnd(_amountValue(lines[i].salePrice))}'),
+                                        onPressed: () => setState(() => lines[i].editSalePrice = true),
+                                      ))
+                                    else TextField(
                                       controller: lines[i].salePrice,
                                       onChanged: (_) => setState(() {}),
                                       keyboardType: TextInputType.number,
-                                      decoration: const InputDecoration(
-                                          labelText:
-                                              'Giá bán lẻ sau nhập (VND / đơn vị chuẩn)'),
+                                      decoration: const InputDecoration(labelText: 'Giá bán lẻ sau nhập (đ / đơn vị chuẩn)', helperText: '0: giữ giá hiện tại'),
                                     ),
+                                  ],
                                   ],
                                 ]))),
                       if (kind == 'sale' &&
@@ -716,8 +776,8 @@ class _BookkeepingState extends State<BookkeepingScreen> {
                             alignment: Alignment.centerLeft,
                             child: Text(
                                 'Đang dùng danh mục và tồn kho đã lưu trên thiết bị.')),
-                      TextButton.icon(
-                          onPressed: () =>
+                      OutlinedButton.icon(
+                          onPressed: lines.length >= 100 ? null : () =>
                               setState(() => lines.add(LineDraft())),
                           icon: const Icon(Icons.add),
                           label: const Text('Thêm dòng mặt hàng'))
@@ -726,32 +786,35 @@ class _BookkeepingState extends State<BookkeepingScreen> {
                 );
               }),
           const SizedBox(height: 12),
+          const SizedBox(height: 6),
+          const Text('Thanh toán', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800)),
+          const SizedBox(height: 8),
           TextField(
               controller: paid,
               keyboardType: TextInputType.number,
               onChanged: (_) => setState(() {}),
               decoration: InputDecoration(
-                  labelText: kind == 'sale'
-                      ? 'Tiền khách đã trả'
-                      : 'Đã trả nhà cung cấp (VND)')),
-          if (kind == 'purchase') ...[
-            const SizedBox(height: 12),
-            TextField(
-                controller: fee,
-                keyboardType: TextInputType.number,
-                onChanged: (_) => setState(() {}),
-                decoration:
-                    const InputDecoration(labelText: 'Chi phí thu mua (VND)')),
+                  labelText: kind == 'sale' ? 'Khách đã trả (đ)' : 'Đã trả nhà cung cấp (đ)')),
+          Wrap(spacing: 8, children: [
+            TextButton(onPressed: () => setState(() => paid.text = '0'), child: const Text('Chưa trả / thu')),
+            TextButton(onPressed: () => setState(() => paid.text = '${dueBeforePayment.toInt()}'), child: const Text('Thanh toán đủ')),
+          ]),
+          TextButton.icon(
+            onPressed: () => setState(() => showAdjustments = !showAdjustments),
+            icon: Icon(showAdjustments ? Icons.expand_less : Icons.expand_more),
+            label: Text(kind == 'purchase' ? 'Chi phí thu mua (nếu có)' : 'Giảm giá (nếu có)'),
+          ),
+          if (kind == 'purchase' && (showAdjustments || fee.text != '0')) ...[
+            const SizedBox(height: 8),
+            TextField(controller: fee, keyboardType: TextInputType.number,
+              onChanged: (_) => setState(() {}), decoration: const InputDecoration(labelText: 'Chi phí thu mua (đ)')),
           ],
-          if (kind == 'sale') ...[
-            const SizedBox(height: 12),
-            TextField(
-                controller: discount,
-                keyboardType: TextInputType.number,
-                onChanged: (_) => setState(() {}),
-                decoration:
-                    const InputDecoration(labelText: 'Giảm giá đơn (VND)')),
+          if (kind == 'sale' && (showAdjustments || discount.text != '0')) ...[
+            const SizedBox(height: 8),
+            TextField(controller: discount, keyboardType: TextInputType.number,
+              onChanged: (_) => setState(() {}), decoration: const InputDecoration(labelText: 'Giảm giá (đ)')),
           ],
+          const SizedBox(height: 12),
           Card(
             color: Theme.of(context).colorScheme.secondaryContainer,
             child: Padding(
@@ -798,17 +861,29 @@ class _BookkeepingState extends State<BookkeepingScreen> {
               ),
             ),
           ),
-          const SizedBox(height: 20),
-          Text('Mã giao dịch: $operationKey',
-              style: const TextStyle(fontSize: 12)),
-          const Text(
-              'Tạo phiếu trực tuyến. Thành viên khác sẽ nhận thông báo; hệ thống nhắc khi gần đến giờ mà phiếu vẫn chưa được xác nhận.'),
+          const SizedBox(height: 8),
           if (_draftError() != null)
-            Text(_draftError()!, style: TextStyle(color: Theme.of(context).colorScheme.error)),
-          FilledButton(
-              onPressed: busy || paymentInvalid || _draftError() != null ? null : save,
-              child: Text(busy ? 'Đang lưu...' : 'Tạo phiếu chờ xác nhận')),
-        ])));
+            Text(_draftError()!, style: TextStyle(color: Theme.of(context).colorScheme.error, fontSize: 12)),
+          const SizedBox(height: 16),
+        ]))),
+        bottomNavigationBar: SafeArea(
+          top: false,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(16, 8, 16, 10),
+            child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              Row(children: [
+                const Expanded(child: Text('Tổng phải thanh toán', style: TextStyle(fontSize: 12))),
+                Flexible(child: Text(_formatVnd(dueBeforePayment.toInt()), textAlign: TextAlign.end, style: const TextStyle(fontSize: 19, fontWeight: FontWeight.w800))),
+              ]),
+              const SizedBox(height: 8),
+              FilledButton.icon(
+                onPressed: busy || paymentInvalid || _draftError() != null ? null : save,
+                icon: busy ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2)) : const Icon(Icons.check),
+                label: Text(busy ? 'Đang lưu…' : kind == 'purchase' ? 'Lưu phiếu nhập' : 'Lưu đơn bán'),
+              ),
+            ]),
+          ),
+        ));
   }
 
   Widget _estimateRow(String label, String value,
@@ -834,6 +909,7 @@ class LineDraft {
   String? product;
   Map<String, dynamic>? productData;
   String productName = 'Mặt hàng đã chọn';
+  bool editSalePrice = true;
   final unit = TextEditingController(text: 'kg'),
       qty = TextEditingController(text: '1'),
       factor = TextEditingController(text: '1'),
