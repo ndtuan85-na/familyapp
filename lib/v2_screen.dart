@@ -369,7 +369,7 @@ class _BookkeepingState extends State<BookkeepingScreen> {
       } catch (_) {
         // Preserve the original error when local storage cannot be read.
       }
-      var detail = 'v2.2.2 · $e';
+      var detail = 'v2.2.3 · $e';
       if (detail.contains('not-found') || detail.contains('NOT_FOUND')) {
         detail =
             'Không tìm thấy dữ liệu cần thiết. Kiểm tra lại danh mục và khách hàng/nhà cung cấp.';

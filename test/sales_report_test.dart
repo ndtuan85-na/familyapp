@@ -35,6 +35,14 @@ void main() {
     expect(r.phone,'0988888888'); expect(row('pending').phone,'0900000000');
     expect(r.total,100000); expect(r.unpaidAtOrder,70000); expect(r.items,'Cá: 1.25 kg');
   });
+  test('CSV includes surcharge and reconciles totals', () {
+    final r=row('pending',extra:{'surchargeVnd':50000});
+    expect(r.total,150000);
+    expect(r.unpaidAtOrder,120000);
+    final csv=salesCsv([r],now,(d)=>d?.toIso8601String()??'',cached:false,actorLabel:(_)=>'Bạn');
+    expect(csv,contains('"Giảm giá (đ)","Phụ thu (đ)","Thành tiền (đ)"'));
+    expect(csv,contains(',120000,20000,50000,150000,30000,120000,'));
+  });
   test('CSV preserves UTF-8, quoted text, leading zero phones and safe cells', () {
     final r=row('pending',extra:{'counterpartyName':'=1+1','deliveryNote':'a,"b"\nc'});
     final csv=salesCsv([r],now,(d)=>d?.toIso8601String()??'',cached:false,actorLabel:(_)=>'Bạn',localActionLabel:(_)=>'Xác nhận chờ đồng bộ');
@@ -42,7 +50,7 @@ void main() {
     expect(csv,contains('"\'=1+1"'));
     expect(csv,contains('"\'0900000000"'));
     expect(csv,contains('"a,""b""\r\nc"'));
-    expect(csv,contains(',120000,20000,100000,30000,70000,'));
+    expect(csv,contains(',120000,20000,0,100000,30000,70000,'));
     expect(csv,contains('Xác nhận chờ đồng bộ'));
     expect(csv,contains('Chưa giao · Quá hẹn'));
     expect(csv, isNot(contains('Đã giao"')));

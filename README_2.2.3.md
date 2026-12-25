@@ -1,0 +1,2 @@
+# FamilyApp 2.2.3 (build 223)
+Fix for GitHub Actions Flutter CSV regression in 2.2.2. The sales CSV includes the new surcharge column; the previous test expected the old column order. Updated the expected zero surcharge and added a nonzero surcharge regression test, preserving UTF-8 BOM, quoting, phone and formula safety assertions. No production accounting or database changes. Version metadata updated. Node tests 17/17 and Python contracts 23/23 passed locally. Flutter SDK unavailable locally; run flutter test and both GitHub workflows to confirm.
