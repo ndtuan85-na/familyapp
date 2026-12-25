@@ -1,3 +1,4 @@
+import 'field_caption.dart';
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'cloud_sync.dart';
@@ -103,14 +104,14 @@ class _FamilyAccountDialogState extends State<_FamilyAccountDialog> {
             ] else ...[
               const Text('Dùng tài khoản đã được cấp quyền vào hộ gia đình.'),
               const SizedBox(height: 14),
-              TextField(controller: email, enabled: !busy, keyboardType: TextInputType.emailAddress,
-                autofillHints: const [AutofillHints.username], decoration: const InputDecoration(labelText: 'Email')),
+              FieldCaption(label: 'Email', child: TextField(controller: email, enabled: !busy, keyboardType: TextInputType.emailAddress,
+                autofillHints: const [AutofillHints.username], decoration: const InputDecoration())),
               const SizedBox(height: 12),
-              TextField(controller: password, enabled: !busy, obscureText: obscure,
+              FieldCaption(label: 'Mật khẩu', child: TextField(controller: password, enabled: !busy, obscureText: obscure,
                 autofillHints: const [AutofillHints.password],
-                decoration: InputDecoration(labelText: 'Mật khẩu', suffixIcon: IconButton(
+                decoration: InputDecoration( suffixIcon: IconButton(
                   icon: Icon(obscure ? Icons.visibility_outlined : Icons.visibility_off_outlined),
-                  onPressed: () => setState(() => obscure = !obscure)))),
+                  onPressed: () => setState(() => obscure = !obscure))))),
               CheckboxListTile(value: remember, contentPadding: EdgeInsets.zero,
                 title: const Text('Ghi nhớ email'), subtitle: const Text('Không lưu mật khẩu trên thiết bị.'),
                 onChanged: busy ? null : (v) => setState(() => remember = v ?? false)),

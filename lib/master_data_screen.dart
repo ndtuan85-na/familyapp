@@ -1,3 +1,4 @@
+import 'field_caption.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/material.dart';
 import 'package:uuid/uuid.dart';
@@ -104,16 +105,16 @@ class _MasterDataScreenState extends State<MasterDataScreen> {
       builder: (dialogContext) => AlertDialog(
         title: const Text('Thêm hải sản'),
         content: Column(mainAxisSize: MainAxisSize.min, children: [
-          TextField(
+          FieldCaption(label: 'Tên hải sản *', child: TextField(
               controller: name,
               autofocus: true,
-              decoration: const InputDecoration(labelText: 'Tên hải sản *')),
-          TextField(
+              decoration: const InputDecoration())),
+          FieldCaption(label: 'Nhóm', child: TextField(
               controller: category,
-              decoration: const InputDecoration(labelText: 'Nhóm')),
-          TextField(
+              decoration: const InputDecoration())),
+          FieldCaption(label: 'Đơn vị chuẩn', child: TextField(
               controller: unit,
-              decoration: const InputDecoration(labelText: 'Đơn vị chuẩn')),
+              decoration: const InputDecoration())),
         ]),
         actions: [
           TextButton(
@@ -357,10 +358,10 @@ class _PartyFormState extends State<_PartyForm>{
   @override Widget build(BuildContext context)=>AlertDialog(
     title:Text('${widget.editing?'Sửa':'Thêm'} ${widget.customer?'khách hàng':'nhà cung cấp'}'),
     content:SingleChildScrollView(child:Form(key:form,child:Column(mainAxisSize:MainAxisSize.min,children:[
-      TextFormField(initialValue:values['name'],autofocus:true,textCapitalization:TextCapitalization.words,maxLength:120,decoration:const InputDecoration(labelText:'Tên *'),onChanged:(v)=>values['name']=v,validator:(v)=>v==null||v.trim().isEmpty?'Nhập tên':null),
-      TextFormField(initialValue:values['phone'],keyboardType:TextInputType.text,maxLength:240,decoration:const InputDecoration(labelText:'Các số điện thoại',helperText:'Ngăn cách bằng dấu /'),onChanged:(v)=>values['phone']=v),
-      TextFormField(initialValue:values['address'],textCapitalization:TextCapitalization.sentences,maxLength:300,decoration:const InputDecoration(labelText:'Địa chỉ (không bắt buộc)'),onChanged:(v)=>values['address']=v),
-      if(widget.initial['work']?.isNotEmpty==true)TextFormField(initialValue:values['work'],decoration:const InputDecoration(labelText:'Nơi làm việc (đã lưu trước đây)'),onChanged:(v)=>values['work']=v),
+      FieldCaption(label: 'Tên *', child: TextFormField(initialValue:values['name'],autofocus:true,textCapitalization:TextCapitalization.words,maxLength:120,decoration:const InputDecoration(),onChanged:(v)=>values['name']=v,validator:(v)=>v==null||v.trim().isEmpty?'Nhập tên':null)),
+      FieldCaption(label: 'Các số điện thoại', child: TextFormField(initialValue:values['phone'],keyboardType:TextInputType.text,maxLength:240,decoration:const InputDecoration(helperText:'Ngăn cách bằng dấu /'),onChanged:(v)=>values['phone']=v)),
+      FieldCaption(label: 'Địa chỉ (không bắt buộc)', child: TextFormField(initialValue:values['address'],textCapitalization:TextCapitalization.sentences,maxLength:300,decoration:const InputDecoration(),onChanged:(v)=>values['address']=v)),
+      if(widget.initial['work']?.isNotEmpty==true)FieldCaption(label: 'Nơi làm việc (đã lưu trước đây)', child: TextFormField(initialValue:values['work'],decoration:const InputDecoration(),onChanged:(v)=>values['work']=v)),
     ]))),
     actions:[TextButton(onPressed:()=>Navigator.pop(context),child:const Text('Hủy')),FilledButton(onPressed:(){
       if(form.currentState?.validate()!=true)return;

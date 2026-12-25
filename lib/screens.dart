@@ -1,3 +1,4 @@
+import 'field_caption.dart';
 import 'dart:async';
 import 'v2_screen.dart';
 import 'customer_search.dart';
@@ -50,7 +51,7 @@ class _HomeState extends State<HomeScreen> {
   @override Widget build(BuildContext context) {
     final pages = [_dashboard(), _products(), _customers(), _transactions(), const DeliveryPlannerScreen()];
     return Scaffold(
-      appBar: AppBar(title: Row(children: [const BrandLogo(size: 38), const SizedBox(width: 9), const Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [Text('TÂM AN'), Text('Hải sản gia đình · v8.8.9', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w500, color: Color(0xff71817c)))])]), actions: [IconButton(tooltip: 'Đồng bộ', onPressed: () async {
+      appBar: AppBar(title: Row(children: [const BrandLogo(size: 38), const SizedBox(width: 9), const Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [Text('TÂM AN'), Text('Hải sản gia đình · v7.7.7', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w500, color: Color(0xff71817c)))])]), actions: [IconButton(tooltip: 'Đồng bộ', onPressed: () async {
         try { final count = await CloudSync.instance.sync(); if (context.mounted) _message('Đã đồng bộ $count bản ghi.'); }
         catch (e) { if (context.mounted) _message('Lỗi đồng bộ: $e'); }
       }, icon: const Icon(Icons.sync)), const InboxButton(), IconButton(tooltip: 'Tài khoản', onPressed: _account, icon: const Icon(Icons.account_circle_outlined))]),
@@ -355,11 +356,11 @@ class _EntryEditorState extends State<EntryEditor> {
     final products = widget.entries.where((e)=>e.kind=='product').toList();
     final customers = widget.entries.where((e)=>e.kind=='customer').toList();
     final fields = <Widget>[];
-    Widget field(TextEditingController c, String title, {bool numeric = false}) => TextField(controller: c, keyboardType: numeric ? const TextInputType.numberWithOptions(decimal: true) : TextInputType.text, decoration: InputDecoration(labelText: title, border: const OutlineInputBorder()));
+    Widget field(TextEditingController c, String title, {bool numeric = false}) => FieldCaption(label: title, child: TextField(controller: c, keyboardType: numeric ? const TextInputType.numberWithOptions(decimal: true) : TextInputType.text, decoration: InputDecoration( border: const OutlineInputBorder())));
     if(t=='product') { fields.addAll([field(name,'Tên hải sản'),field(unit,'Đơn vị cơ sở, ví dụ kg')]); }
-    if(t=='customer') { fields.addAll([field(name,'Tên khách'), DropdownButtonFormField<String>(value: gender, items: ['Nam','Nữ','Khác'].map((e)=>DropdownMenuItem(value:e,child:Text(e))).toList(), onChanged:(v)=>setState(()=>gender=v??'Khác'), decoration: const InputDecoration(labelText:'Giới tính')),field(phone,'Số điện thoại'),field(address,'Địa chỉ'),field(work,'Nơi làm việc')]); }
+    if(t=='customer') { fields.addAll([field(name,'Tên khách'), FieldCaption(label: 'Giới tính', child: DropdownButtonFormField<String>(value: gender, items: ['Nam','Nữ','Khác'].map((e)=>DropdownMenuItem(value:e,child:Text(e))).toList(), onChanged:(v)=>setState(()=>gender=v??'Khác'), decoration: const InputDecoration())),field(phone,'Số điện thoại'),field(address,'Địa chỉ'),field(work,'Nơi làm việc')]); }
     if(['purchase','sale'].contains(t)) {
-      fields.add(DropdownButtonFormField<String>(value: productId, isExpanded: true, decoration: const InputDecoration(labelText:'Mặt hàng'), items: products.map((p)=>DropdownMenuItem(value:p.id,child:Text('${p.data['name']} (${p.data['unit']})'))).toList(), onChanged:(v)=>setState(()=>productId=v)));
+      fields.add(FieldCaption(label: 'Mặt hàng', child: DropdownButtonFormField<String>(value: productId, isExpanded: true, decoration: const InputDecoration(), items: products.map((p)=>DropdownMenuItem(value:p.id,child:Text('${p.data['name']} (${p.data['unit']})'))).toList(), onChanged:(v)=>setState(()=>productId=v))));
       if(t=='sale') fields.add(_customerDropdown(customers));
       fields.addAll([field(qty,'Số lượng',numeric:true),field(price,'Đơn giá VND/đơn vị',numeric:true),field(note,'Ghi chú')]);
     }
@@ -370,10 +371,10 @@ class _EntryEditorState extends State<EntryEditor> {
       if(d==null || !context.mounted) return;
       final h=await showTimePicker(context:context,initialTime:TimeOfDay.fromDateTime(deliveryDate));
       if(h!=null) setState(()=>deliveryDate=DateTime(d.year,d.month,d.day,h.hour,h.minute));
-    }), DropdownButtonFormField<int>(value:remindHours,items:[1,2,3,4,6,12,24].map((n)=>DropdownMenuItem(value:n,child:Text('$n giờ'))).toList(),onChanged:(n)=>setState(()=>remindHours=n??2),decoration:const InputDecoration(labelText:'Nhắc trước'))]);
+    }), FieldCaption(label: 'Nhắc trước', child: DropdownButtonFormField<int>(value:remindHours,items:[1,2,3,4,6,12,24].map((n)=>DropdownMenuItem(value:n,child:Text('$n giờ'))).toList(),onChanged:(n)=>setState(()=>remindHours=n??2),decoration:const InputDecoration()))]);
     return Scaffold(appBar: AppBar(title: Text({'product':'Thêm hải sản','customer':'Thêm khách hàng','purchase':'Nhập hàng','sale':'Bán hàng','payment':'Thu tiền','expense':'Chi phí','delivery':'Lịch giao hàng'}[t] ?? t)),body: ListView(padding:const EdgeInsets.all(16),children:[...fields.expand((w)=>[w,const SizedBox(height:14)]),FilledButton(onPressed:save,child:const Text('Lưu'))]));
   }
-  Widget _customerDropdown(List<Entry> customers) => DropdownButtonFormField<String>(value:customerId,isExpanded:true,decoration:const InputDecoration(labelText:'Khách hàng'),items:customers.map((c)=>DropdownMenuItem(value:c.id,child:Text('${c.data['name']}'))).toList(),onChanged:(v)=>setState(()=>customerId=v));
+  Widget _customerDropdown(List<Entry> customers) => FieldCaption(label: 'Khách hàng', child: DropdownButtonFormField<String>(value:customerId,isExpanded:true,decoration:const InputDecoration(),items:customers.map((c)=>DropdownMenuItem(value:c.id,child:Text('${c.data['name']}'))).toList(),onChanged:(v)=>setState(()=>customerId=v)));
   Future<void> save() async {
     try {
       final t=widget.type;

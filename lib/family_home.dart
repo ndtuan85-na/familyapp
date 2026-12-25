@@ -119,8 +119,8 @@ class _FamilyHomeScreenState extends State<FamilyHomeScreen> with WidgetsBinding
   Widget _action(String name, IconData icon, String kind) => Expanded(
     child: FilledButton.icon(
       style: FilledButton.styleFrom(minimumSize: const Size(0, 62),
-        backgroundColor: kind == 'purchase' ? const Color(0xffe4f1ec) : _green,
-        foregroundColor: kind == 'purchase' ? _green : Colors.white,
+        backgroundColor: kind == 'purchase' ? const Color(0xffffe4b5) : _green,
+        foregroundColor: kind == 'purchase' ? const Color(0xff754000) : Colors.white,
         padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 14)),
       onPressed: () => _open(BookkeepingScreen(initialKind: kind)),
       icon: Icon(icon), label: Text(name, textAlign: TextAlign.center),
@@ -229,7 +229,7 @@ class _FamilyHomeScreenState extends State<FamilyHomeScreen> with WidgetsBinding
           BrandLogo(size: 40), SizedBox(width: 8),
           Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
             Text('TÂM AN', style: TextStyle(fontSize: 19, letterSpacing: 1, fontWeight: FontWeight.w800)),
-            Text('Hải sản gia đình · v8.8.9', style: TextStyle(fontSize: 11, color: Color(0xff6b817c)), overflow: TextOverflow.ellipsis),
+            Text('Hải sản gia đình · v7.7.7', style: TextStyle(fontSize: 11, color: Color(0xff6b817c)), overflow: TextOverflow.ellipsis),
           ])),
         ]),
         actions: [
@@ -301,7 +301,7 @@ class _SettingsScreenState extends State<_SettingsScreen>{
         title:const Text('Cài FamilyApp'),content:const Text('Mở FamilyApp trong Safari → Chia sẻ → Thêm vào màn hình chính → Mở dưới dạng ứng dụng web nếu có. Hai người đăng nhập bằng tài khoản riêng, cùng hộ gia đình. Không xóa dữ liệu trang web khi còn giao dịch chờ đồng bộ.'),
         actions:[TextButton(onPressed:()=>Navigator.pop(ctx),child:const Text('Đóng'))],
       ))),
-      const Padding(padding:EdgeInsets.all(12),child:Text('FamilyApp v8.8.9',textAlign:TextAlign.center,style:TextStyle(color:Colors.grey))),
+      const Padding(padding:EdgeInsets.all(12),child:Text('FamilyApp v7.7.7',textAlign:TextAlign.center,style:TextStyle(color:Colors.grey))),
     ]));
 }
 

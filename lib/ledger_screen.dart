@@ -1,3 +1,4 @@
+import 'field_caption.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/material.dart';
 import 'package:uuid/uuid.dart';
@@ -58,9 +59,9 @@ class _LedgerScreenState extends State<LedgerScreen> {
         builder: (dialogContext, refresh) => AlertDialog(
           title: Text(isSale ? 'Nhận hàng khách trả' : 'Trả hàng nhà cung cấp'),
           content: Column(mainAxisSize: MainAxisSize.min, children: [
-            DropdownButtonFormField<int>(
+            FieldCaption(label: 'Dòng hàng', child: DropdownButtonFormField<int>(
               isExpanded: true,
-              decoration: const InputDecoration(labelText: 'Dòng hàng'),
+              decoration: const InputDecoration(),
               items: [
                 for (var i = 0; i < lines.length; i++)
                   if (((lines[i]['quantityMilli'] as num?)?.toInt() ?? 0) -
@@ -73,25 +74,24 @@ class _LedgerScreenState extends State<LedgerScreen> {
                     ),
               ],
               onChanged: (value) => refresh(() => selectedIndex = value ?? -1),
-            ),
+            )),
             const SizedBox(height: 12),
-            TextField(
+            FieldCaption(label: 'Số lượng trả', child: TextField(
               controller: quantity,
               keyboardType:
                   const TextInputType.numberWithOptions(decimal: true),
               decoration: const InputDecoration(
-                labelText: 'Số lượng trả',
-                helperText: 'Nhập theo đơn vị của dòng hàng gốc',
-              ),
-            ),
+                
+                helperText: 'Nhập theo đơn vị của dòng hàng gốc'),
+            )),
             const SizedBox(height: 8),
-            TextField(
+            FieldCaption(label: 'Lý do trả (không bắt buộc)', child: TextField(
               controller: reason,
               maxLength: 160,
               decoration: const InputDecoration(
-                labelText: 'Lý do trả (không bắt buộc)',
+                
               ),
-            ),
+            )),
             if (isSale)
               SwitchListTile(
                 contentPadding: EdgeInsets.zero,

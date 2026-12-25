@@ -1,3 +1,4 @@
+import 'field_caption.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
@@ -60,11 +61,11 @@ class _BalanceScreenState extends State<BalanceScreen>{
         ChoiceChip(avatar:const Icon(Icons.history,size:16),label:const Text('Từ 7 ngày'),selected:minAge==7,onSelected:(_)=>setState((){onlyDue=true;minAge=7;sort=DebtSort.oldest;})),
         ChoiceChip(label:const Text('Từ 30 ngày'),selected:minAge==30,onSelected:(_)=>setState((){onlyDue=true;minAge=30;sort=DebtSort.oldest;})),
       ])),
-      if(MediaQuery.viewInsetsOf(context).bottom==0) Padding(padding:const EdgeInsets.fromLTRB(12,4,12,8),child:DropdownButtonFormField<DebtSort>(
-        value:sort,isExpanded:true,decoration:const InputDecoration(labelText:'Sắp xếp',prefixIcon:Icon(Icons.sort)),
+      if(MediaQuery.viewInsetsOf(context).bottom==0) Padding(padding:const EdgeInsets.fromLTRB(12,4,12,8),child:FieldCaption(label: 'Sắp xếp', child: DropdownButtonFormField<DebtSort>(
+        value:sort,isExpanded:true,decoration:const InputDecoration(prefixIcon:Icon(Icons.sort)),
         items:const [DropdownMenuItem(value:DebtSort.amount,child:Text('Số nợ cao nhất')),DropdownMenuItem(value:DebtSort.oldest,child:Text('Nợ lâu nhất')),DropdownMenuItem(value:DebtSort.name,child:Text('Tên A–Z'))],
         onChanged:(v){if(v!=null)setState(()=>sort=v);},
-      )),
+      ))),
       Expanded(child:StreamBuilder<_Snapshot>(key:ValueKey(tab),stream:customer?customers:suppliers,builder:(context,p){
         if(p.hasError)return Center(child:Text('Không tải được đối tác: ${p.error}'));
         if(!p.hasData)return const Center(child:CircularProgressIndicator());
@@ -322,14 +323,14 @@ class _SettlementScreenState extends State<SettlementScreen>{
           if(!known||_cached(s.data!.metadata))_warning('Chưa xác minh số mới nhất; phiếu chờ sẽ được kiểm tra khi đồng bộ.'),
         ]))),
         const SizedBox(height:12),
-        TextField(controller:amount,keyboardType:TextInputType.number,enabled:!busy,onChanged:(_)=>setState((){}),decoration:InputDecoration(labelText:collect?'Số tiền khách trả':'Số tiền thanh toán NCC',suffixText:'đ',errorText:amount.text.isNotEmpty&&!valid?'Số tiền không hợp lệ hoặc vượt nợ':null)),
+        FieldCaption(label: collect?'Số tiền khách trả':'Số tiền thanh toán NCC', child: TextField(controller:amount,keyboardType:TextInputType.number,enabled:!busy,onChanged:(_)=>setState((){}),decoration:InputDecoration(suffixText:'đ',errorText:amount.text.isNotEmpty&&!valid?'Số tiền không hợp lệ hoặc vượt nợ':null))),
         Align(alignment:Alignment.centerRight,child:TextButton(onPressed:busy||due<=0?null:()=>setState(()=>amount.text='$due'),child:const Text('Thanh toán hết nợ'))),
         if(valid)_line('Còn nợ dự kiến',due-n!,bold:true),
-        DropdownButtonFormField<String>(value:method,decoration:const InputDecoration(labelText:'Hình thức'),items:const [
+        FieldCaption(label: 'Hình thức', child: DropdownButtonFormField<String>(value:method,decoration:const InputDecoration(),items:const [
           DropdownMenuItem(value:'Tiền mặt',child:Text('Tiền mặt')),DropdownMenuItem(value:'Chuyển khoản',child:Text('Chuyển khoản')),DropdownMenuItem(value:'Khác',child:Text('Khác')),
-        ],onChanged:busy?null:(v){if(v!=null)setState(()=>method=v);}),
+        ],onChanged:busy?null:(v){if(v!=null)setState(()=>method=v);})),
         const SizedBox(height:12),
-        TextField(controller:note,enabled:!busy,maxLength:300,decoration:const InputDecoration(labelText:'Ghi chú (không bắt buộc)',hintText:'Ví dụ: thanh toán tiền hàng tuần này')),
+        FieldCaption(label: 'Ghi chú (không bắt buộc)', child: TextField(controller:note,enabled:!busy,maxLength:300,decoration:const InputDecoration(hintText:'Ví dụ: thanh toán tiền hàng tuần này'))),
         const Text('Không cần chọn đơn. Tiền được tự trừ vào các phiếu còn nợ cũ nhất; chỉ giảm công nợ, không ghi lại doanh thu/chi phí.'),
         const SizedBox(height:16),
         FilledButton.icon(onPressed:busy||!valid||!sameSession?null:()=>submit(due),icon:const Icon(Icons.check),label:Text(busy?'Đang ghi…':collect?'Ghi phiếu thu':'Ghi phiếu trả')),

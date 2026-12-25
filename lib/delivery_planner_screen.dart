@@ -1,3 +1,4 @@
+import 'field_caption.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
@@ -188,16 +189,17 @@ class _DeliveryPlannerScreenState extends State<DeliveryPlannerScreen> {
                                 child: Text(selected
                                     .map((id) => names[id] ?? id)
                                     .join(' · '))),
+                          const SizedBox(height: 10),
                           OutlinedButton.icon(
                               onPressed: _chooseDate,
                               icon: const Icon(Icons.schedule),
                               label: Text(_date.format(scheduled))),
                           const SizedBox(height: 16),
-                          DropdownButtonFormField<int>(
+                          FieldCaption(label: 'Nhắc trước giờ giao', child: DropdownButtonFormField<int>(
                               isExpanded: true,
                               value: remindHours,
                               decoration: const InputDecoration(
-                                  labelText: 'Nhắc trước giờ giao'),
+                                  ),
                               items: const [0, 1, 2, 4, 12, 24]
                                   .map((h) => DropdownMenuItem(
                                       value: h,
@@ -206,14 +208,14 @@ class _DeliveryPlannerScreenState extends State<DeliveryPlannerScreen> {
                                   .toList(),
                               onChanged: (v) {
                                 if (v != null) setState(() => remindHours = v);
-                              }),
+                              })),
                           const SizedBox(height: 16),
-                          TextField(
+                          FieldCaption(label: 'Ghi chú (tùy chọn)', child: TextField(
                               controller: note,
                               maxLength: 500,
                               decoration: const InputDecoration(
-                                  labelText: 'Ghi chú (tùy chọn)',
-                                  hintText: 'Tuyến giao, địa chỉ hoặc lưu ý')),
+                                  
+                                  hintText: 'Tuyến giao, địa chỉ hoặc lưu ý'))),
                           Align(
                               alignment: Alignment.centerRight,
                               child: FilledButton.icon(

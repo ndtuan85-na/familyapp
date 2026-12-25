@@ -1,3 +1,4 @@
+import 'field_caption.dart';
 import 'dart:async';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/material.dart';
@@ -219,11 +220,11 @@ class _SalesDeliveryScreenState extends State<SalesDeliveryScreen> {
                 const SizedBox(height: 10),
                 TextField(onChanged:(v)=>setState((){query=v;selected.clear();}), decoration: const InputDecoration(prefixIcon: Icon(Icons.search), hintText:'Tên, số điện thoại, mặt hàng')),
                 const SizedBox(height:8),
-                DropdownButtonFormField<SaleSort>(value:sort,isExpanded:true,decoration:const InputDecoration(prefixIcon:Icon(Icons.sort),labelText:'Sắp xếp'),items:const [
+                FieldCaption(label: 'Sắp xếp', child: DropdownButtonFormField<SaleSort>(value:sort,isExpanded:true,decoration:const InputDecoration(prefixIcon:Icon(Icons.sort)),items:const [
                   DropdownMenuItem(value:SaleSort.priority,child:Text('Ưu tiên giao hàng')),
                   DropdownMenuItem(value:SaleSort.newest,child:Text('Đơn mới nhất')),
                   DropdownMenuItem(value:SaleSort.value,child:Text('Giá trị cao nhất')),
-                ],onChanged:(v){if(v!=null)setState(()=>sort=v);}),
+                ],onChanged:(v){if(v!=null)setState(()=>sort=v);})),
                 const SizedBox(height: 10),
                 Wrap(spacing: 6,runSpacing: 4,children: [
                   ChoiceChip(label:const Text('Mọi ngày'),selected:range==null,onSelected:(_)=>_setRange(null)),
@@ -231,14 +232,14 @@ class _SalesDeliveryScreenState extends State<SalesDeliveryScreen> {
                     onSelected:(_){setState(()=>basis=SaleDateBasis.scheduled);_setRange(DateTimeRange(start:today,end:today));}),
                   ActionChip(avatar:const Icon(Icons.date_range,size:18),label:Text(range==null?'Khoảng ngày':'${DateFormat('dd/MM').format(range!.start)} – ${DateFormat('dd/MM').format(range!.end)}'),onPressed:_chooseRange),
                 ]),
-                if(range!=null) Padding(padding:const EdgeInsets.only(top:8),child:DropdownButtonFormField<SaleDateBasis>(
-                  value:basis, isExpanded:true, decoration:const InputDecoration(labelText:'Lọc theo'),
+                if(range!=null) Padding(padding:const EdgeInsets.only(top:8),child:FieldCaption(label: 'Lọc theo', child: DropdownButtonFormField<SaleDateBasis>(
+                  value:basis, isExpanded:true, decoration:const InputDecoration(),
                   items:const [
                     DropdownMenuItem(value:SaleDateBasis.scheduled,child:Text('Ngày hẹn giao')),
                     DropdownMenuItem(value:SaleDateBasis.created,child:Text('Ngày lập đơn')),
                     DropdownMenuItem(value:SaleDateBasis.confirmed,child:Text('Ngày xác nhận giao')),
                   ], onChanged:(v){if(v!=null)setState((){basis=v;selected.clear();});},
-                )),
+                ))),
               ]))),
               if(cached) const Card(color:Color(0xfffff3e4),child:ListTile(
                 leading:Icon(Icons.cloud_off_outlined), title:Text('Dữ liệu có thể chưa mới nhất'),

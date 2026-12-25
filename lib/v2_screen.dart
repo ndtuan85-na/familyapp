@@ -1,3 +1,4 @@
+import 'field_caption.dart';
 import 'ledger_screen.dart';
 import 'expense_management_screen.dart';
 import 'customer_search.dart';
@@ -369,7 +370,7 @@ class _BookkeepingState extends State<BookkeepingScreen> {
       } catch (_) {
         // Preserve the original error when local storage cannot be read.
       }
-      var detail = 'v8.8.9 · $e';
+      var detail = 'v7.7.7 · $e';
       if (detail.contains('not-found') || detail.contains('NOT_FOUND')) {
         detail =
             'Không tìm thấy dữ liệu cần thiết. Kiểm tra lại danh mục và khách hàng/nhà cung cấp.';
@@ -417,16 +418,16 @@ class _BookkeepingState extends State<BookkeepingScreen> {
       builder: (dialogContext) => AlertDialog(
         title: const Text('Thêm khách mới'),
         content: SingleChildScrollView(child:Column(mainAxisSize: MainAxisSize.min, children: [
-          TextField(
+          FieldCaption(label: 'Tên khách hàng *', child: TextField(
               controller: nameController,
               autofocus: true,
-              decoration: const InputDecoration(labelText: 'Tên khách hàng *')),
+              decoration: const InputDecoration())),
           const SizedBox(height: 12),
-          TextField(
+          FieldCaption(label: 'Các số điện thoại (tùy chọn)', child: TextField(
               controller: phoneController,
               keyboardType: TextInputType.text, maxLength:240,
               decoration: const InputDecoration(
-                  labelText: 'Các số điện thoại (tùy chọn)',helperText:'Ngăn cách bằng dấu /')),
+                  helperText:'Ngăn cách bằng dấu /'))),
         ])),
         actions: [
           TextButton(
@@ -521,9 +522,9 @@ class _BookkeepingState extends State<BookkeepingScreen> {
     final factor = units[selected]!;
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       if (units.length > 1)
-        DropdownButtonFormField<String>(
+        FieldCaption(label: 'Đơn vị giao dịch', child: DropdownButtonFormField<String>(
           key: ValueKey(line.product), value: selected, isExpanded: true,
-          decoration: const InputDecoration(labelText: 'Đơn vị giao dịch'),
+          decoration: const InputDecoration(),
           items: units.keys.map((unit) => DropdownMenuItem(value: unit, child: Text(unit))).toList(),
           onChanged: (unit) {
             if (unit == null || unit == selected) return;
@@ -540,14 +541,14 @@ class _BookkeepingState extends State<BookkeepingScreen> {
               }
             });
           },
-        )
+        ))
       else
         Text('Đơn vị: $base', style: const TextStyle(fontWeight: FontWeight.w600)),
       if (factor == -1) ...[
         const SizedBox(height: 10),
-        TextField(controller: line.factor, keyboardType: const TextInputType.numberWithOptions(decimal: true),
+        FieldCaption(label: '$base thực tế / 1 $selected', child: TextField(controller: line.factor, keyboardType: const TextInputType.numberWithOptions(decimal: true),
           onChanged: (_) => setState(() {}),
-          decoration: InputDecoration(labelText: '$base thực tế / 1 $selected', helperText: 'Nhập hệ số thực tế bắt buộc')),
+          decoration: InputDecoration( helperText: 'Nhập hệ số thực tế bắt buộc'))),
       ] else if (selected != base)
         Padding(padding: const EdgeInsets.only(top: 5), child: Text('1 $selected = ${factor / 1000} $base')),
     ]);
@@ -776,18 +777,18 @@ class _BookkeepingState extends State<BookkeepingScreen> {
                                   const SizedBox(height: 12),
                                   LayoutBuilder(builder: (context, constraints) {
                                     final fields = [
-                                      TextField(
+                                      FieldCaption(label: 'Số lượng', child: TextField(
                                         controller: lines[i].qty,
                                         keyboardType: const TextInputType.numberWithOptions(decimal: true),
                                         onChanged: (_) => setState(() {}),
-                                        decoration: InputDecoration(labelText: 'Số lượng',errorText:_saleStockError(lines[i])),
-                                      ),
-                                      TextField(
+                                        decoration: InputDecoration(errorText:_saleStockError(lines[i])),
+                                      )),
+                                      FieldCaption(label: kind == 'purchase' ? 'Giá nhập (đ)' : 'Giá bán (đ)', child: TextField(
                                         controller: lines[i].price,
                                         keyboardType: TextInputType.number,
                                         onChanged: (_) => setState(() {}),
-                                        decoration: InputDecoration(labelText: kind == 'purchase' ? 'Giá nhập (đ)' : 'Giá bán (đ)'),
-                                      ),
+                                        decoration: InputDecoration(),
+                                      )),
                                     ];
                                     if (constraints.maxWidth < 275) {
                                       return Column(children: [fields[0], const SizedBox(height: 10), fields[1]]);
@@ -802,12 +803,12 @@ class _BookkeepingState extends State<BookkeepingScreen> {
                                         label: Text('Giá bán hiện tại: ${_formatVnd(_amountValue(lines[i].salePrice))}'),
                                         onPressed: () => setState(() => lines[i].editSalePrice = true),
                                       ))
-                                    else TextField(
+                                    else FieldCaption(label: 'Giá bán lẻ sau nhập (đ / đơn vị chuẩn)', child: TextField(
                                       controller: lines[i].salePrice,
                                       onChanged: (_) => setState(() {}),
                                       keyboardType: TextInputType.number,
-                                      decoration: const InputDecoration(labelText: 'Giá bán lẻ sau nhập (đ / đơn vị chuẩn)', helperText: '0: giữ giá hiện tại'),
-                                    ),
+                                      decoration: const InputDecoration( helperText: '0: giữ giá hiện tại'),
+                                    )),
                                   ],
                                   ],
                                 ]))),
@@ -838,15 +839,16 @@ class _BookkeepingState extends State<BookkeepingScreen> {
           const SizedBox(height: 6),
           const Text('Thanh toán', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800)),
           const SizedBox(height: 8),
-          TextField(
+          FieldCaption(label: kind == 'sale' ? 'Khách đã trả (đ)' : 'Đã trả nhà cung cấp (đ)', child: TextField(
               controller: paid,
               keyboardType: TextInputType.number,
               onChanged: (_) => setState(() {}),
               decoration: InputDecoration(
-                  labelText: kind == 'sale' ? 'Khách đã trả (đ)' : 'Đã trả nhà cung cấp (đ)')),
-          Wrap(spacing: 8, children: [
+                  ))),
+          const SizedBox(height: 8),
+          Wrap(spacing: 8, runSpacing: 8, children: [
             OutlinedButton(onPressed: () => setState(() => paid.text = '0'), child: Text(kind == 'sale' ? 'Chưa thu tiền' : 'Chưa trả tiền')),
-            FilledButton.tonal(onPressed: () => setState(() => paid.text = '${dueBeforePayment.toInt()}'), child: const Text('Thanh toán đủ')),
+            FilledButton.tonal(style: FilledButton.styleFrom(backgroundColor: const Color(0xffd9f1e9), foregroundColor: const Color(0xff075b4e)), onPressed: () => setState(() => paid.text = '${dueBeforePayment.toInt()}'), child: const Text('Thanh toán đủ')),
           ]),
           TextButton.icon(
             onPressed: () => setState(() => showAdjustments = !showAdjustments),
@@ -855,14 +857,14 @@ class _BookkeepingState extends State<BookkeepingScreen> {
           ),
           if (kind == 'purchase' && (showAdjustments || fee.text != '0')) ...[
             const SizedBox(height: 8),
-            TextField(controller: fee, keyboardType: TextInputType.number,
-              onChanged: (_) => setState(() {}), decoration: const InputDecoration(labelText: 'Phí trả nhà cung cấp (đ)',helperText:'Không gồm tiền trả bên vận chuyển')),
+            FieldCaption(label: 'Phí trả nhà cung cấp (đ)', child: TextField(controller: fee, keyboardType: TextInputType.number,
+              onChanged: (_) => setState(() {}), decoration: const InputDecoration(helperText:'Không gồm tiền trả bên vận chuyển'))),
           ],
-          if(kind=='sale' && (showAdjustments||surcharge.text!='0')) TextField(controller:surcharge,keyboardType:TextInputType.number,onChanged:(_)=>setState((){}),decoration:const InputDecoration(labelText:'Phụ thu giao xa / thu thêm (đ)',helperText:'Không hoàn lại khi trả hàng; ghi lý do ở ghi chú giao.')),
+          if(kind=='sale' && (showAdjustments||surcharge.text!='0')) FieldCaption(label: 'Phụ thu giao xa / thu thêm (đ)', child: TextField(controller:surcharge,keyboardType:TextInputType.number,onChanged:(_)=>setState((){}),decoration:const InputDecoration(helperText:'Không hoàn lại khi trả hàng; ghi lý do ở ghi chú giao.'))),
           if (showAdjustments || discount.text != '0') ...[
             const SizedBox(height: 8),
-            TextField(controller: discount, keyboardType: TextInputType.number,
-              onChanged: (_) => setState(() {}), decoration: const InputDecoration(labelText: 'Giảm giá (đ)')),
+            FieldCaption(label: 'Giảm giá (đ)', child: TextField(controller: discount, keyboardType: TextInputType.number,
+              onChanged: (_) => setState(() {}), decoration: const InputDecoration())),
           ],
           const SizedBox(height: 16),
           const Text('Chi phí ngoài đơn', style: TextStyle(fontWeight: FontWeight.w700)),
@@ -878,8 +880,8 @@ class _BookkeepingState extends State<BookkeepingScreen> {
               label: const Text('Ghi chú giao hàng (tùy chọn)'),
             ),
             if (showDeliveryNote || deliveryNote.text.isNotEmpty)
-              TextField(controller: deliveryNote, maxLength: 500, maxLines: 2,
-                decoration: const InputDecoration(labelText:'Ghi chú giao hàng',hintText:'Địa điểm, giờ nhận, lưu ý')),
+              FieldCaption(label: 'Ghi chú giao hàng', child: TextField(controller: deliveryNote, maxLength: 500, maxLines: 2,
+                decoration: const InputDecoration(hintText:'Địa điểm, giờ nhận, lưu ý'))),
           ],
           Card(
             color: Theme.of(context).colorScheme.secondaryContainer,

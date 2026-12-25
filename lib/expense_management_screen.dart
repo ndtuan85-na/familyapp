@@ -1,3 +1,4 @@
+import 'field_caption.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
@@ -103,35 +104,34 @@ class _ExpenseManagementScreenState extends State<ExpenseManagementScreen> {
                     'Ghi phí xe, ship và chi phí chung. Không ghi lại khoản đã có trong phiếu nhập hoặc phiếu trả nợ.'),
               ),
               const SizedBox(height: 12),
-              DropdownButtonFormField<String>(
+              FieldCaption(label: 'Loại chi phí', child: DropdownButtonFormField<String>(
                 value: category,
                 isExpanded: true,
-                decoration: const InputDecoration(labelText: 'Loại chi phí'),
+                decoration: const InputDecoration(),
                 items: _expenseCategories
                     .map((value) =>
                         DropdownMenuItem(value: value, child: Text(value)))
                     .toList(),
                 onChanged: (value) =>
                     update(() => category = value ?? category),
-              ),
+              )),
               if (category == 'Khác') ...[
                 const SizedBox(height: 12),
-                TextField(
+                FieldCaption(label: 'Tên khoản chi *', child: TextField(
                   controller: customCategory,
                   textCapitalization: TextCapitalization.sentences,
                   decoration:
-                      const InputDecoration(labelText: 'Tên khoản chi *'),
-                ),
+                      const InputDecoration(),
+                )),
               ],
               const SizedBox(height: 12),
-              TextField(
+              FieldCaption(label: 'Số tiền (VND)', child: TextField(
                 controller: amount,
                 keyboardType: TextInputType.number,
                 decoration: const InputDecoration(
-                  labelText: 'Số tiền (VND)',
-                  hintText: 'Ví dụ: 150000',
-                ),
-              ),
+                  
+                  hintText: 'Ví dụ: 150000'),
+              )),
               const SizedBox(height: 12),
               SegmentedButton<String>(
                 segments: const [
@@ -176,14 +176,15 @@ class _ExpenseManagementScreenState extends State<ExpenseManagementScreen> {
                 ),
               ),
               const SizedBox(height: 12),
-              TextField(
+              FieldCaption(label: 'Ghi chú (không bắt buộc)', child: TextField(
                 controller: note,
+                minLines: 2,
+                maxLines: 4,
                 textCapitalization: TextCapitalization.sentences,
                 decoration: const InputDecoration(
-                  labelText: 'Ghi chú (không bắt buộc)',
-                  hintText: 'Nội dung, người nhận hoặc chứng từ',
-                ),
-              ),
+                  
+                  hintText: 'Nội dung, người nhận hoặc chứng từ'),
+              )),
             ]),
           ),
           actions: [

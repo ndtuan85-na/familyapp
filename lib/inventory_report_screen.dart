@@ -1,3 +1,4 @@
+import 'field_caption.dart';
 import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:intl/intl.dart';
@@ -32,7 +33,7 @@ class _InventoryReportScreenState extends State<InventoryReportScreen>{
  const Text('Theo ngày ghi sổ; đơn chưa giao không tính. Phiếu nhập đã sửa được tính theo nội dung mới nhất.'),
  if(cached)const Text('Dữ liệu đệm/chờ đồng bộ – chưa xác minh.',style:TextStyle(color:Colors.orange)),
  if(mismatch>0||report.skipped>0)Text('Cần đối soát: $mismatch mặt hàng lệch tồn hiện tại, ${report.skipped} dòng/chứng từ thiếu dữ liệu. Không dùng số liệu này để chốt kho.',style:const TextStyle(color:Colors.red)),
- TextField(decoration:const InputDecoration(labelText:'Tìm hải sản',prefixIcon:Icon(Icons.search)),onChanged:(v)=>setState(()=>search=v)),
+ FieldCaption(label: 'Tìm hải sản', child: TextField(decoration:const InputDecoration(prefixIcon:Icon(Icons.search)),onChanged:(v)=>setState(()=>search=v))),
  Wrap(spacing:6,children:[for(final k in ['Tất cả','Còn tồn','Có phát sinh'])ChoiceChip(label:Text(k),selected:filter==k,onSelected:(_)=>setState(()=>filter=k))]),
  OutlinedButton.icon(icon:const Icon(Icons.download),label:const Text('Xuất CSV mở bằng Excel'),onPressed:()async{final out=StringBuffer('\uFEFF');out.writeln(debtCsvCell('$label | ${cached?'Dữ liệu đệm':'Máy chủ'} | Lệch: $mismatch | Thiếu: ${report.skipped}'));out.writeln('Mặt hàng,Đơn vị,Tồn đầu,Nhập,Xuất,Khách trả nhập kho,Trả NCC,Tồn cuối,Tồn hiện tại,Chênh lệch lịch sử');for(final id in visible){final r=report.rows[id]??InventoryRow();out.writeln([debtCsvCell('${names[id]?['name']??id}'),debtCsvCell('${names[id]?['baseUnit']??''}'),for(final n in [r.opening,r.purchased,r.sold,r.customerReturn,r.supplierReturn,r.closing,actual[id]??0,(actual[id]??0)-r.all])n/1000].join(','));}try{await exportSalesCsv('nhap_xuat_ton.csv',out.toString());}catch(e){if(context.mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text('$e')));}}),
  for(final id in visible)Builder(builder:(context){final r=report.rows[id]??InventoryRow();return Card(child:Padding(padding:const EdgeInsets.all(12),child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[Text('${names[id]?['name']??id} (${names[id]?['baseUnit']??'?'})',style:Theme.of(context).textTheme.titleMedium),Wrap(spacing:16,runSpacing:8,children:[Text('Tồn đầu: ${q(r.opening)}'),Text('Nhập: ${q(r.purchased)}'),Text('Xuất: ${q(r.sold)}'),Text('Khách trả: ${q(r.customerReturn)}'),Text('Trả NCC: ${q(r.supplierReturn)}')]),Text('Tồn cuối: ${q(r.closing)}',style:const TextStyle(fontWeight:FontWeight.bold)),if(r.all!=(actual[id]??0))Text('Lệch lịch sử: ${q((actual[id]??0)-r.all)}',style:const TextStyle(color:Colors.red))])));}),

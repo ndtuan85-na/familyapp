@@ -1,0 +1,4 @@
+# Tam An 7.7.7 (build 777)
+Base: 8.8.9 source. 52 labeled input call sites across 13 Dart files now use FieldCaption outside the border. Search-only hints remain unchanged. Global input theme disables floating labels, allows multiline helper/error text. Warm amber secondary surfaces and purchase shortcut, teal primary and payment shortcut. Extra spacing in delivery and payment; multiline expense notes.
+No backend, schema, workflow or contact access changes. Version intentionally decreases per request; web update checks inequality, but Android may reject an in-place downgrade from build 889. Do not uninstall without checking backup and pending sync.
+Validation: 17 Node tests and 25 Python contract tests passed. Flutter SDK unavailable; added widget test for caption geometry, not run. Verify CI and actual iPhone before release.

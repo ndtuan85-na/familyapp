@@ -1,3 +1,4 @@
+import 'field_caption.dart';
 import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
@@ -33,9 +34,9 @@ class PriceListScreen extends StatelessWidget {
     final changed=await showDialog<bool>(context:context,builder:(ctx)=>AlertDialog(
       title:Text(data['name']?.toString()??doc.id),
       content:Column(mainAxisSize:MainAxisSize.min,children:[
-        TextField(controller:retail,keyboardType:TextInputType.number,decoration:const InputDecoration(labelText:'Giá lẻ VND/đơn vị chuẩn')),
+        FieldCaption(label: 'Giá lẻ VND/đơn vị chuẩn', child: TextField(controller:retail,keyboardType:TextInputType.number,decoration:const InputDecoration())),
         const SizedBox(height:12),
-        TextField(controller:wholesale,keyboardType:TextInputType.number,decoration:const InputDecoration(labelText:'Giá sỉ VND/đơn vị chuẩn')),
+        FieldCaption(label: 'Giá sỉ VND/đơn vị chuẩn', child: TextField(controller:wholesale,keyboardType:TextInputType.number,decoration:const InputDecoration())),
       ]),
       actions:[TextButton(onPressed:()=>Navigator.pop(ctx,false),child:const Text('Đóng')),
       FilledButton(onPressed:()=>Navigator.pop(ctx,true),child:const Text('Lưu giá'))]));

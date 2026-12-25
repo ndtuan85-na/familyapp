@@ -35,7 +35,12 @@ class SeafoodApp extends StatelessWidget {
               .copyWith(
             primary: const Color(0xff076f62),
             onPrimary: Colors.white,
-            secondary: const Color(0xffe9a23b),
+            secondary: const Color(0xffa45b0b),
+            onSecondary: Colors.white,
+            secondaryContainer: const Color(0xffffedcf),
+            onSecondaryContainer: const Color(0xff633800),
+            tertiary: const Color(0xffa94d16),
+            onTertiary: Colors.white,
             surface: Colors.white,
           ),
           useMaterial3: true,
@@ -48,8 +53,10 @@ class SeafoodApp extends StatelessWidget {
                   borderRadius: BorderRadius.circular(20),
                   side: const BorderSide(color: Color(0xffe7eeeb)))),
           inputDecorationTheme: InputDecorationTheme(
-              floatingLabelBehavior: FloatingLabelBehavior.always,
+              floatingLabelBehavior: FloatingLabelBehavior.never,
               filled: true,
+              helperMaxLines: 4,
+              errorMaxLines: 4,
               fillColor: Colors.white,
               border: OutlineInputBorder(
                   borderRadius: BorderRadius.circular(14),
@@ -62,7 +69,7 @@ class SeafoodApp extends StatelessWidget {
                   borderSide:
                       const BorderSide(color: Color(0xff087f72), width: 1.5)),
               contentPadding:
-                  const EdgeInsets.symmetric(horizontal: 16, vertical: 15)),
+                  const EdgeInsets.symmetric(horizontal: 16, vertical: 17)),
           appBarTheme: const AppBarTheme(
               backgroundColor: Color(0xfff5f7f7),
               foregroundColor: Color(0xff183b36),

@@ -1,3 +1,4 @@
+import 'field_caption.dart';
 import 'dart:convert';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
@@ -69,8 +70,8 @@ class _PhoneContactsState extends State<PhoneContactsScreen>{
     final result=await showDialog<Map<String,String>>(context:context,builder:(ctx)=>StatefulBuilder(builder:(ctx,refresh)=>AlertDialog(
       title:const Text('Thông tin khách hàng'),
       content:SingleChildScrollView(child:Column(mainAxisSize:MainAxisSize.min,children:[
-        TextFormField(initialValue:name,decoration:const InputDecoration(labelText:'Tên khách hàng'),maxLength:120,onChanged:(v)=>refresh(()=>name=v)),
-        TextFormField(initialValue:phone,decoration:const InputDecoration(labelText:'Các số điện thoại',helperText:'Ngăn cách bằng dấu /'),keyboardType:TextInputType.text,maxLength:240,onChanged:(v)=>refresh(()=>phone=v)),
+        FieldCaption(label: 'Tên khách hàng', child: TextFormField(initialValue:name,decoration:const InputDecoration(),maxLength:120,onChanged:(v)=>refresh(()=>name=v))),
+        FieldCaption(label: 'Các số điện thoại', child: TextFormField(initialValue:phone,decoration:const InputDecoration(helperText:'Ngăn cách bằng dấu /'),keyboardType:TextInputType.text,maxLength:240,onChanged:(v)=>refresh(()=>phone=v))),
       ])),
       actions:[TextButton(onPressed:()=>Navigator.pop(ctx),child:const Text('Quay lại')),
         FilledButton(onPressed:name.trim().isEmpty||name.trim().length>120||phone.trim().length>240?null:()=>Navigator.pop(ctx,{'name':name.trim(),'phone':contactPhones(phone).join(' / ')}),child:const Text('Chọn khách'))],

@@ -1,3 +1,4 @@
+import 'field_caption.dart';
 import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:intl/intl.dart';
@@ -98,23 +99,23 @@ class _PurchaseEditScreenState extends State<PurchaseEditScreen> {
         ListView(padding:const EdgeInsets.all(16),children:[
           const Text('Chỉ sửa phiếu chưa phát sinh giao dịch tồn kho hoặc thanh toán công nợ sau khi nhập. Lịch sử trước khi sửa được lưu.'),
           const SizedBox(height:12),
-          DropdownButtonFormField<String>(value:party,isExpanded:true,decoration:const InputDecoration(labelText:'Nhà cung cấp'),
+          FieldCaption(label: 'Nhà cung cấp', child: DropdownButtonFormField<String>(value:party,isExpanded:true,decoration:const InputDecoration(),
             items:[for(final s in suppliers)DropdownMenuItem(value:s['id'] as String,child:Text('${s['name']??s['id']}'))],
-            onChanged:saving?null:(v)=>setState(()=>party=v)),
+            onChanged:saving?null:(v)=>setState(()=>party=v))),
           const SizedBox(height:10),
           OutlinedButton.icon(onPressed:saving?null:_pickDate,icon:const Icon(Icons.calendar_today),label:Text('Ngày nhập: ${DateFormat('dd/MM/yyyy HH:mm').format(date)}')),
           for(var i=0;i<lines.length;i++)Card(child:Padding(padding:const EdgeInsets.all(12),child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
             Text('${lines[i]['productName']??lines[i]['productId']} · ${lines[i]['unit']}',style:const TextStyle(fontWeight:FontWeight.w700)),
             const SizedBox(height:8),
-            TextField(controller:quantities[i],enabled:!saving,keyboardType:const TextInputType.numberWithOptions(decimal:true),decoration:const InputDecoration(labelText:'Số lượng'),onChanged:(_)=>setState((){})),
+            FieldCaption(label: 'Số lượng', child: TextField(controller:quantities[i],enabled:!saving,keyboardType:const TextInputType.numberWithOptions(decimal:true),decoration:const InputDecoration(),onChanged:(_)=>setState((){}))),
             const SizedBox(height:8),
-            TextField(controller:prices[i],enabled:!saving,keyboardType:TextInputType.number,decoration:const InputDecoration(labelText:'Đơn giá nhập (đ)'),onChanged:(_)=>setState((){})),
+            FieldCaption(label: 'Đơn giá nhập (đ)', child: TextField(controller:prices[i],enabled:!saving,keyboardType:TextInputType.number,decoration:const InputDecoration(),onChanged:(_)=>setState((){}))),
           ]))),
-          TextField(controller:fee,enabled:!saving,keyboardType:TextInputType.number,decoration:const InputDecoration(labelText:'Phí nhà cung cấp (đ)'),onChanged:(_)=>setState((){})),
+          FieldCaption(label: 'Phí nhà cung cấp (đ)', child: TextField(controller:fee,enabled:!saving,keyboardType:TextInputType.number,decoration:const InputDecoration(),onChanged:(_)=>setState((){}))),
           const SizedBox(height:8),
-          TextField(controller:discount,enabled:!saving,keyboardType:TextInputType.number,decoration:const InputDecoration(labelText:'Giảm giá nhập (đ)'),onChanged:(_)=>setState((){})),
+          FieldCaption(label: 'Giảm giá nhập (đ)', child: TextField(controller:discount,enabled:!saving,keyboardType:TextInputType.number,decoration:const InputDecoration(),onChanged:(_)=>setState((){}))),
           const SizedBox(height:8),
-          TextField(controller:paid,enabled:!saving,keyboardType:TextInputType.number,decoration:const InputDecoration(labelText:'Đã trả NCC khi nhập (đ)')),
+          FieldCaption(label: 'Đã trả NCC khi nhập (đ)', child: TextField(controller:paid,enabled:!saving,keyboardType:TextInputType.number,decoration:const InputDecoration())),
           const SizedBox(height:12),
           Text('Tổng tiền sau sửa: ${total==null?"—":NumberFormat.decimalPattern('vi_VN').format(total)} đ',style:const TextStyle(fontWeight:FontWeight.w700)),
           const Text('Không đổi mã hàng/đơn vị, không thêm hoặc xóa dòng. Nếu sai mặt hàng, xử lý bằng chứng từ thích hợp.'),
