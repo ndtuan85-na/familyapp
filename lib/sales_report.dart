@@ -35,7 +35,8 @@ class SaleRow {
   DateTime? get confirmed => dateOf(data['confirmedAt']);
   int get gross => _number(data['grossVnd']);
   int get discount => _number(data['discountVnd']);
-  int get total => gross - discount;
+  int get surcharge => _number(data['surchargeVnd']);
+  int get total => gross + surcharge - discount;
   int get paid => _number(data['paidVnd']);
   int get unpaidAtOrder => total - paid;
   bool overdue(DateTime now) => pending && scheduled != null && scheduled!.isBefore(now);
@@ -83,14 +84,14 @@ String salesCsv(List<SaleRow> rows, DateTime now, String Function(DateTime?) for
   final output = StringBuffer('\uFEFF');
   output.writeln([
     'Mã đơn','Trạng thái','Tên người mua','Số điện thoại','Địa chỉ','Mặt hàng',
-    'Ngày lập','Hẹn giao','Xác nhận giao','Tiền hàng (đ)','Giảm giá (đ)',
+    'Ngày lập','Hẹn giao','Xác nhận giao','Tiền hàng (đ)','Giảm giá (đ)','Phụ thu (đ)',
     'Thành tiền (đ)','Đã thu khi lập (đ)','Còn phải thu khi lập (đ)','Người lập','Người xác nhận','Ghi chú giao','Thao tác chờ trên máy','Nguồn'
   ].map((v)=>_csvText(v)).join(','));
   for (final row in rows) {
     final cells = [
       _csvText(row.id),_csvText(row.statusLabel(now)),_csvText(row.name),_csvText(row.phone,phone:true),
       _csvText(row.address),_csvText(row.items),_csvText(formatDate(row.created)),_csvText(formatDate(row.scheduled)),
-      _csvText(formatDate(row.confirmed)),'${row.gross}','${row.discount}','${row.total}','${row.paid}','${row.unpaidAtOrder}',
+      _csvText(formatDate(row.confirmed)),'${row.gross}','${row.discount}','${row.surcharge}','${row.total}','${row.paid}','${row.unpaidAtOrder}',
       _csvText(actorLabel(row.creator)),_csvText(actorLabel(row.confirmer)),_csvText(row.note),
       _csvText(localActionLabel?.call(row.id) ?? ''),
       _csvText(cached ? 'Dữ liệu đệm' : 'Máy chủ'),

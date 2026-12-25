@@ -8,7 +8,7 @@ external void _reload();
 Future<String?> availableAppVersion() async {
   try {
     final value = (await _availableVersion().toDart).toDart;
-    return value.isEmpty || value == '1.2.2' ? null : value;
+    return value.isEmpty || value == '2.2.2' ? null : value;
   } catch (_) { return null; }
 }
 void reloadApp() => _reload();

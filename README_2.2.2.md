@@ -1,0 +1,7 @@
+# Tâm An 2.2.2 (build 222)
+- Kho > Nhập – xuất – tồn: chọn ngày, tuần, tháng, năm, tháng trước; số lượng theo đơn vị chuẩn, tồn đầu/cuối, nhập, xuất, trả hàng, lọc và CSV. Báo lệch lịch sử với tồn hiện tại; không tự điều chỉnh. Dữ liệu cũ thiếu quy đổi được tra phiếu gốc nếu có. Phiếu sửa phản ánh nội dung mới nhất, không phải ảnh chụp lịch sử bất biến.
+- Bán hàng > Giảm giá & phụ thu: nhập khoản thu thêm (giao xa, đóng gói...), ghi lý do ở ghi chú giao. Phụ thu là dịch vụ không hoàn lại khi trả hàng, được tính vào doanh thu và nợ; không tăng số lượng kho. Chi phí vận chuyển trả bên ngoài vẫn ghi riêng. Chưa có phiếu thu khác độc lập hoặc hoàn phụ thu.
+- Công nợ: thêm kỳ lịch tuần/tháng/năm, hiển thị xác nhận khớp sổ và phiếu khi dữ liệu máy chủ khớp. Giữ phân bổ thanh toán, lịch sử, tuổi nợ và CSV hiện có.
+- Chưa bổ sung kiểm kê/hao hụt ghi giảm kho, giá trị tồn lịch sử, sổ chi tiết theo mặt hàng hoặc tuổi tồn. CSV không phải XLSX.
+- Cập nhật đồng thời cả hai thiết bị; bản cũ không hiểu phụ thu. Sao lưu trước khi triển khai. Không có migration phá hủy dữ liệu.
+- Node tests 17; Flutter SDK không có trong môi trường này nên chưa build/chạy Dart tests, Firebase emulator hay iPhone. Chạy flutter pub get, flutter analyze, flutter test, flutter build web và quy trình deploy hiện có trước khi sử dụng thật. Kiểm tra giao hàng có phụ thu, trả hàng, thu nợ, báo cáo kỳ cũ và thông báo hai máy.

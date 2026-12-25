@@ -63,7 +63,8 @@ class _BookkeepingState extends State<BookkeepingScreen> {
   final lines = <LineDraft>[LineDraft()];
   final paid = TextEditingController(text: '0'),
       fee = TextEditingController(text: '0'),
-      discount = TextEditingController(text: '0');
+      discount = TextEditingController(text: '0'),
+      surcharge = TextEditingController(text: '0');
   @override
   void initState() {
     super.initState();
@@ -79,7 +80,8 @@ class _BookkeepingState extends State<BookkeepingScreen> {
       if(date is Timestamp)scheduledAt=date.toDate().toLocal();
       paid.text='${order['paidVnd']??0}';
       discount.text='${order['discountVnd']??0}';
-      showAdjustments=discount.text!='0';
+      surcharge.text='${order['surchargeVnd']??0}';
+      showAdjustments=discount.text!='0'||surcharge.text!='0';
       deliveryNote.text='${order['deliveryNote']??''}';
       showDeliveryNote=deliveryNote.text.isNotEmpty;
       for(final l in lines)l.dispose();
@@ -135,6 +137,7 @@ class _BookkeepingState extends State<BookkeepingScreen> {
     paid.dispose();
     fee.dispose();
     discount.dispose();
+    surcharge.dispose();
     _historySub?.cancel();
     _cacheSub?.cancel();
     _stockSub?.cancel();
@@ -280,7 +283,7 @@ class _BookkeepingState extends State<BookkeepingScreen> {
       final discountAmount = parseOrderAmount(discount.text, 'Giảm giá');
       if (kind == 'purchase' && gross <= 0) return 'Tổng tiền hàng nhập phải lớn hơn 0.';
       if(discountAmount>gross)return 'Giảm giá không được lớn hơn tiền hàng.';
-      final due = kind == 'purchase' ? orderGross([gross-discountAmount, feeAmount]) : gross - discountAmount;
+      final due = kind == 'purchase' ? orderGross([gross-discountAmount, feeAmount]) : orderGross([gross - discountAmount,parseOrderAmount(surcharge.text,'Phụ thu')]);
       if (due < 0 || paidAmount > due) return 'Tiền thanh toán hoặc giảm giá vượt tổng tiền.';
     } on SaleStockLimit catch(e) {return e.toString().replaceFirst('SALE_STOCK_LIMIT: ','');}
       on StateError catch (e) { return '${e.message}'; }
@@ -310,6 +313,7 @@ class _BookkeepingState extends State<BookkeepingScreen> {
         'paidVnd': parseOrderAmount(paid.text, 'Số tiền đã trả'),
         'feeVnd': kind == 'purchase' ? parseOrderAmount(fee.text, 'Chi phí thu mua') : 0,
         'discountVnd': parseOrderAmount(discount.text, 'Giảm giá'),
+        'surchargeVnd': kind=='sale'?parseOrderAmount(surcharge.text,'Phụ thu'):0,
         'scheduledAt': scheduledAt.toIso8601String(),
         if (kind == 'sale' && deliveryNote.text.trim().isNotEmpty) 'deliveryNote': deliveryNote.text.trim(),
       };
@@ -365,7 +369,7 @@ class _BookkeepingState extends State<BookkeepingScreen> {
       } catch (_) {
         // Preserve the original error when local storage cannot be read.
       }
-      var detail = 'v1.2.2 · $e';
+      var detail = 'v2.2.2 · $e';
       if (detail.contains('not-found') || detail.contains('NOT_FOUND')) {
         detail =
             'Không tìm thấy dữ liệu cần thiết. Kiểm tra lại danh mục và khách hàng/nhà cung cấp.';
@@ -597,7 +601,7 @@ class _BookkeepingState extends State<BookkeepingScreen> {
     final discountAmount = _amountValue(discount);
     final dueBeforePayment = kind == 'purchase'
         ? goodsTotal - discountAmount + feeAmount
-        : (goodsTotal - discountAmount).clamp(0, goodsTotal);
+        : (goodsTotal - discountAmount).clamp(0, goodsTotal)+_amountValue(surcharge);
     final remaining = dueBeforePayment - paidAmount;
     final paymentInvalid =
         remaining < 0 || (discountAmount > goodsTotal);
@@ -849,13 +853,14 @@ class _BookkeepingState extends State<BookkeepingScreen> {
           TextButton.icon(
             onPressed: () => setState(() => showAdjustments = !showAdjustments),
             icon: Icon(showAdjustments ? Icons.expand_less : Icons.expand_more),
-            label: Text(kind == 'purchase' ? 'Giảm giá & phí nhà cung cấp' : 'Giảm giá (nếu có)'),
+            label: Text(kind == 'purchase' ? 'Giảm giá & phí nhà cung cấp' : 'Giảm giá & phụ thu (nếu có)'),
           ),
           if (kind == 'purchase' && (showAdjustments || fee.text != '0')) ...[
             const SizedBox(height: 8),
             TextField(controller: fee, keyboardType: TextInputType.number,
               onChanged: (_) => setState(() {}), decoration: const InputDecoration(labelText: 'Phí trả nhà cung cấp (đ)',helperText:'Không gồm tiền trả bên vận chuyển')),
           ],
+          if(kind=='sale' && (showAdjustments||surcharge.text!='0')) TextField(controller:surcharge,keyboardType:TextInputType.number,onChanged:(_)=>setState((){}),decoration:const InputDecoration(labelText:'Phụ thu giao xa / thu thêm (đ)',helperText:'Không hoàn lại khi trả hàng; ghi lý do ở ghi chú giao.')),
           if (showAdjustments || discount.text != '0') ...[
             const SizedBox(height: 8),
             TextField(controller: discount, keyboardType: TextInputType.number,
@@ -888,6 +893,7 @@ class _BookkeepingState extends State<BookkeepingScreen> {
                   _estimateRow('Tiền hàng', _formatVnd(goodsTotal)),
                   if (kind == 'purchase' && feeAmount > 0)
                     _estimateRow('Phí nhà cung cấp', _formatVnd(feeAmount)),
+                  if(kind=='sale' && _amountValue(surcharge)>0) _estimateRow('Phụ thu',_formatVnd(_amountValue(surcharge))),
                   if (discountAmount > 0)
                     _estimateRow('Giảm giá', '- ${_formatVnd(discountAmount)}'),
                   _estimateRow(

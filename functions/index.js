@@ -71,9 +71,10 @@ async function postLedgerDocument(request,parent,body){
  const paidVnd=D.integer(body.paidVnd??0,'Tiền đã trả');
  const feeVnd=D.integer(body.feeVnd??0,'Chi phí thu mua');
  const discountVnd=D.integer(body.discountVnd??0,'Chiết khấu');
+ const surchargeVnd=kind==='sale'?D.integer(body.surchargeVnd??0,'Phụ thu'):0;
  const reference=parent.collection('documents').doc(opId);
  const rawLines=['sale','purchase'].includes(kind)?D.normalizeLines(body.lines):[];
- const requestHash=createHash('sha256').update(JSON.stringify({kind,counterparty,relatedId,paidVnd,feeVnd,discountVnd,rawLines})).digest('hex');
+ const requestHash=createHash('sha256').update(JSON.stringify({kind,counterparty,relatedId,paidVnd,feeVnd,discountVnd,...(surchargeVnd?{surchargeVnd}:{}),rawLines})).digest('hex');
  D.assert(!(['sale','purchase','collect','paySupplier'].includes(kind))||counterparty,'Phải chọn khách hàng/nhà cung cấp');
  const productIds=[...new Set(rawLines.map(l=>l.productId))].sort();
  const prodRefs=productIds.map(id=>parent.collection('products').doc(id));
@@ -100,7 +101,7 @@ async function postLedgerDocument(request,parent,body){
   if(kind==='sale'){
    D.reserveSale(stock,rawLines);
    for(const l of rawLines){const s=stock[l.productId],calc=D.saleCost(s.qtyMilli,s.valueVnd,l.baseMilli);s.qtyMilli=calc.remaining.qtyMilli;s.valueVnd=calc.remaining.valueVnd;gross+=l.total;cogs+=calc.cost;itemRows.push({...l,cogsVnd:calc.cost});}
-   receivableDelta=D.saleBalance(gross,discountVnd,paidVnd);
+   receivableDelta=D.saleBalance(gross,discountVnd,paidVnd,surchargeVnd);
   } else if(kind==='purchase'){
    const sum=rawLines.reduce((v,l)=>v+l.total,0);D.assert(sum>0,'Giá trị nhập phải lớn hơn 0');
    for(let i=0;i<rawLines.length;i++){const l=rawLines[i],s=stock[l.productId];const allocated=i===rawLines.length-1?feeVnd-itemRows.reduce((v,x)=>v+x.allocatedFeeVnd,0):Math.floor(feeVnd*l.total/sum);const newState=D.purchaseValue(s.qtyMilli,s.valueVnd,l.baseMilli,l.total+allocated);Object.assign(s,newState);itemRows.push({...l,allocatedFeeVnd:allocated});gross+=l.total;}
@@ -115,7 +116,7 @@ async function postLedgerDocument(request,parent,body){
   const changes=kind==='purchase'||kind==='paySupplier'?payableDelta:receivableDelta;
   if(balanceRef){const next=(balanceDoc?.data()?.balanceVnd||0)+changes;D.assert(next>=0,'Công nợ âm');tx.set(balanceRef,{balanceVnd:next,updatedAt:admin.firestore.FieldValue.serverTimestamp()},{merge:true});}
   const summary={grossVnd:gross,cogsVnd:cogs,paidVnd,receivableDelta,payableDelta};
-  tx.create(reference,{kind,requestHash,counterpartyId:counterparty,relatedId,lines:itemRows,feeVnd,discountVnd,paidVnd,dueVnd:kind==='sale'?receivableDelta:payableDelta,returnedMilli:{},status:'posted',stockVersions:Object.fromEntries(productIds.map(id=>[id,stock[id].version])),createdBy:request.auth.uid,createdAt:admin.firestore.FieldValue.serverTimestamp(),summary});
+  tx.create(reference,{kind,requestHash,counterpartyId:counterparty,relatedId,lines:itemRows,feeVnd,discountVnd,surchargeVnd,paidVnd,dueVnd:kind==='sale'?receivableDelta:payableDelta,returnedMilli:{},status:'posted',stockVersions:Object.fromEntries(productIds.map(id=>[id,stock[id].version])),createdBy:request.auth.uid,createdAt:admin.firestore.FieldValue.serverTimestamp(),summary});
   return {id:opId,alreadyPosted:false,...summary};
  });
  return result;

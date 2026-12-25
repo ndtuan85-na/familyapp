@@ -46,14 +46,15 @@ function createOrderOperations({db, admin, root, invalid, postLedgerDocument}) {
       const paidVnd = D.integer(b.paidVnd ?? 0, 'Tiền đã trả/thu');
       const feeVnd = D.integer(b.feeVnd ?? 0, 'Chi phí thu mua');
       const discountVnd = D.integer(b.discountVnd ?? 0, 'Chiết khấu');
+      const surchargeVnd=kind==='sale'?D.integer(b.surchargeVnd??0,'Phụ thu'):0;
       const gross = lines.reduce((n, l) => n + l.total, 0);
       if (kind === 'purchase') D.assert(paidVnd <= gross + feeVnd, 'Đã trả vượt tổng tiền nhập');
-      else D.saleBalance(gross, discountVnd, paidVnd);
+      else D.saleBalance(gross, discountVnd, paidVnd,surchargeVnd);
       const ref = parent.collection('orders').doc(id);
       const payload = {
         kind, counterpartyId: partyId, counterpartyName: party.data().name,
         lines: lines.map(l => ({productId: l.productId, productName: productMap[l.productId].name, unit: l.unit, quantityMilli: l.quantityMilli, factorMilli: l.factorMilli, unitPrice: l.unitPrice, total: l.total})),
-        paidVnd, feeVnd, discountVnd, grossVnd: gross,
+        paidVnd, feeVnd, discountVnd, surchargeVnd, grossVnd: gross,
         scheduledAt: admin.firestore.Timestamp.fromDate(scheduledAt),
         status: 'pending', reminderSent: false, overdueSent: false, createdBy: request.auth.uid,
         createdAt: admin.firestore.FieldValue.serverTimestamp(),
@@ -66,7 +67,7 @@ function createOrderOperations({db, admin, root, invalid, postLedgerDocument}) {
         }
         tx.create(ref, payload);
       });
-      const total = gross + (kind === 'purchase' ? feeVnd : 0) - (kind === 'sale' ? discountVnd : 0);
+      const total = gross + surchargeVnd + (kind === 'purchase' ? feeVnd : 0) - (kind === 'sale' ? discountVnd : 0);
       await notice(parent, {
         id: `${id}_created`, actorUid: request.auth.uid,
         type: 'orderCreated', title: kind === 'purchase' ? 'Phiếu chờ nhập mới' : 'Đơn chờ xuất mới',
@@ -97,7 +98,7 @@ function createOrderOperations({db, admin, root, invalid, postLedgerDocument}) {
         const posted = await postLedgerDocument(request, parent, {
           idempotencyKey: `${id}_posted`, kind: order.kind,
           counterpartyId: order.counterpartyId, lines: order.lines,
-          paidVnd: order.paidVnd, feeVnd: order.feeVnd, discountVnd: order.discountVnd,
+          paidVnd: order.paidVnd, feeVnd: order.feeVnd, discountVnd: order.discountVnd, surchargeVnd: order.surchargeVnd??0,
           relatedId: id,
         });
         await db.runTransaction(async tx => {

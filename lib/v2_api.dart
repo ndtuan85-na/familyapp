@@ -138,11 +138,12 @@ class FamilyApi {
         fee = _int(payload['feeVnd'] ?? 0, 'Chi phí nhập'),
         discount = _int(payload['discountVnd'] ?? 0, 'Chiết khấu');
     final gross = orderGross(lines.map((l) => l['total'] as int));
+    final surcharge = kind == 'sale' ? _int(payload['surchargeVnd'] ?? 0, 'Phụ thu') : 0;
     if (kind == 'purchase' && discount > gross) throw StateError('Giảm giá vượt tiền hàng nhập.');
     if (kind == 'purchase' && gross <= 0) throw StateError('Tổng tiền hàng nhập phải lớn hơn 0.');
     if (kind == 'purchase' && paid > orderGross([gross - discount, fee]))
       throw StateError('Tiền trả vượt tổng tiền nhập.');
-    if (kind == 'sale' && (discount > gross || paid > gross - discount))
+    if (kind == 'sale' && (discount > gross || paid > orderGross([gross - discount, surcharge])))
       throw StateError('Tiền thu/chiết khấu vượt tổng tiền bán.');
     final deliveryNote = kind == 'sale' ? '${payload['deliveryNote'] ?? ''}'.trim() : '';
     if (deliveryNote.length > 500) throw StateError('Ghi chú giao hàng tối đa 500 ký tự.');
@@ -201,7 +202,7 @@ class FamilyApi {
           'counterpartyAddress': '${partySnap.data()?['address'] ?? newParty?['address'] ?? ''}'.trim(),
           if (deliveryNote.isNotEmpty) 'deliveryNote': deliveryNote,
         },
-        'lines': cooked, 'paidVnd': paid, 'feeVnd': fee, 'discountVnd': discount,
+        'lines': cooked, 'surchargeVnd': surcharge, 'paidVnd': paid, 'feeVnd': fee, 'discountVnd': discount,
         'grossVnd': gross, 'scheduledAt': Timestamp.fromDate(at.toUtc()),
         'status': 'pending', 'reminderSent': false, 'overdueSent': false,
         'createdBy': actor, 'createdAt': FieldValue.serverTimestamp()
@@ -502,8 +503,9 @@ class FamilyApi {
     final posted=root.collection('documents').doc('${orderId}_posted');
     final lines=_normalizeLines(payload['lines'])['lines'] as List<Map<String,dynamic>>;
     final gross=orderGross(lines.map((l)=>l['total'] as int));
+    final surcharge=_int(payload['surchargeVnd']??0,'Phụ thu');
     final discount=_int(payload['discountVnd']??0,'Giảm giá'),paid=_int(payload['paidVnd']??0,'Tiền đã thu');
-    if(discount>gross||paid>gross-discount)throw StateError('Tiền thu hoặc giảm giá vượt tổng tiền.');
+    if(discount>gross||paid>orderGross([gross-discount,surcharge]))throw StateError('Tiền thu hoặc giảm giá vượt tổng tiền.');
     final at=DateTime.tryParse('${payload['scheduledAt']}');
     if(at==null)throw StateError('Ngày hẹn giao không hợp lệ.');
     final note='${payload['deliveryNote']??''}'.trim();
@@ -515,7 +517,7 @@ class FamilyApi {
     final newName=newParty==null?'':_text(newParty['name'],'Tên khách hàng',max:120);
     final phone='${newParty?['phone']??''}'.trim();
     if(phone.length>240)throw StateError('Số điện thoại quá dài.');
-    final requestKey=jsonEncode({'revision':expectedRevision,'party':partyId,'name':newName,'phone':phone,'lines':lines,'paid':paid,'discount':discount,'at':at.toUtc().toIso8601String(),'note':note});
+    final requestKey=jsonEncode({'revision':expectedRevision,'party':partyId,'name':newName,'phone':phone,'lines':lines,'paid':paid,'discount':discount,'surcharge':surcharge,'at':at.toUtc().toIso8601String(),'note':note});
     await db.runTransaction<void>((tx) async {
       checkSession();
       final prior=await tx.get(audit);
@@ -548,7 +550,7 @@ class FamilyApi {
       if(party==null)tx.set(partyRef,{'name':newName,'phone':phone,'address':'','createdAt':FieldValue.serverTimestamp(),'createdBy':actor});
       tx.update(ref,{'counterpartyId':partyId,'counterpartyName':party?['name']??newName,
         'counterpartyPhone':party?['phone']??phone,'counterpartyAddress':party?['address']??'',
-        'lines':cooked,'grossVnd':gross,'discountVnd':discount,'paidVnd':paid,'scheduledAt':Timestamp.fromDate(at.toUtc()),
+        'lines':cooked,'grossVnd':gross,'surchargeVnd':surcharge,'discountVnd':discount,'paidVnd':paid,'scheduledAt':Timestamp.fromDate(at.toUtc()),
         'deliveryNote':note,'reminderSent':false,'overdueSent':false,'revision':expectedRevision+1,
         'editedBy':actor,'editedAt':FieldValue.serverTimestamp()});
       tx.set(_doc('notifications', audit.id), _notice('Đã sửa đơn bán', '${party?['name']??newName}', 'saleEdited', orderId));
@@ -619,6 +621,7 @@ class FamilyApi {
         _validateProductLine(l, ps[l['productId']]!);
       }
       final kind = '${o['kind']}';
+      final surcharge = kind == 'sale' ? _int(o['surchargeVnd']??0,'Phụ thu') : 0;
       final paid = _int(o['paidVnd'] ?? 0, 'Tiền thanh toán'),
           fee = _int(o['feeVnd'] ?? 0, 'Chi phí'),
           discount = _int(o['discountVnd'] ?? 0, 'Chiết khấu');
@@ -641,7 +644,7 @@ class FamilyApi {
           cogs += cost;
           itemRows.add({...l, 'cogsVnd': cost});
         }
-        if (discount > gross || paid > gross - discount)
+        if (discount > gross || paid > orderGross([gross - discount, surcharge]))
           throw StateError('Tiền thu vượt tổng tiền bán.');
       } else {
         final sum = lines.fold<int>(0, (s, l) => s + (l['total'] as int));
@@ -664,7 +667,7 @@ class FamilyApi {
         if (paid > gross + fee - discount)
           throw StateError('Tiền trả vượt tổng tiền nhập.');
       }
-      final due = kind == 'sale' ? gross - discount - paid : gross + fee - discount - paid;
+      final due = kind == 'sale' ? orderGross([gross - discount,surcharge]) - paid : gross + fee - discount - paid;
       final oldBalance =
           _int(balanceSnap.data()?['balanceVnd'] ?? 0, 'Công nợ');
       final newBalance = oldBalance + due;
@@ -703,6 +706,7 @@ class FamilyApi {
         'relatedId': orderId,
         'lines': itemRows,
         'feeVnd': fee,
+        'surchargeVnd': surcharge,
         'discountVnd': discount,
         'paidVnd': paid,
         'dueVnd': due,
@@ -1141,6 +1145,7 @@ class FamilyApi {
         _text(payload['counterpartyId'], 'Khách hàng/nhà cung cấp', max: 100);
     final paid =
         _int(payload['paidVnd'] ?? payload['amountVnd'] ?? 0, 'Số tiền');
+    final surcharge = kind == 'sale' ? _int(payload['surchargeVnd']??0,'Phụ thu') : 0;
     final fee = _int(payload['feeVnd'] ?? 0, 'Chi phí'),
         discount = _int(payload['discountVnd'] ?? 0, 'Chiết khấu');
     if (kind == 'collect' || kind == 'paySupplier') {
@@ -1318,7 +1323,7 @@ class FamilyApi {
             'productName': products[l['productId']]!['name'],
           });
         }
-        if (discount > gross || paid > gross - discount)
+        if (discount > gross || paid > orderGross([gross - discount, surcharge]))
           throw StateError('Số tiền vượt tổng tiền bán.');
       } else {
         if (gross == 0) throw StateError('Tổng nhập phải lớn hơn 0.');
@@ -1342,7 +1347,7 @@ class FamilyApi {
         }
         if (paid > gross + fee - discount) throw StateError('Số tiền trả vượt tổng nhập.');
       }
-      final due = kind == 'sale' ? gross - discount - paid : gross + fee - discount - paid;
+      final due = kind == 'sale' ? orderGross([gross - discount,surcharge]) - paid : gross + fee - discount - paid;
       for (final i in ids) tx.set(_doc('stock', i), stock[i]!);
       final oldBalance = _int(bal.data()?['balanceVnd'] ?? 0, 'Công nợ');
       tx.set(
@@ -1365,6 +1370,7 @@ class FamilyApi {
         'counterpartyName': p.data()?['name'] ?? '',
         'lines': itemRows,
         'feeVnd': fee,
+        'surchargeVnd': surcharge,
         'discountVnd': discount,
         'paidVnd': paid,
         'dueVnd': due,
@@ -1497,6 +1503,7 @@ class FamilyApi {
           'quantityMilli': quantity,
           'unit': source['unit'],
           'restock': restock,
+          'baseMilli': baseNumerator ~/ 1000,
           'refundVnd': returnValue,
           'cogsReversedVnd': restoredCogs,
         });
@@ -1640,6 +1647,7 @@ class FamilyApi {
           'productName': source['productName'] ?? productId,
           'quantityMilli': quantity,
           'unit': source['unit'],
+          'baseMilli': base,
           'refundVnd': part
         });
       }

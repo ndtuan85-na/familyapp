@@ -31,7 +31,7 @@ TodayMetrics summarizeToday(Iterable<Map<String, dynamic>> rows, DateTime today,
       final gross = summary is Map && summary['grossVnd'] is num
           ? amount(summary['grossVnd'])
           : lines.fold<int>(0, (sum, line) => sum + amount(line['total']));
-      final net = gross - amount(row['discountVnd']);
+      final net = gross + amount(row['surchargeVnd']) - amount(row['discountVnd']);
       revenue += net;
       profit += net - lines.fold<int>(0, (sum, line) => sum + amount(line['cogsVnd']));
     } else if (row['kind'] == 'saleReturn') {

@@ -368,7 +368,7 @@ class _ExpenseManagementScreenState extends State<ExpenseManagementScreen> {
                         (sum, line) =>
                             sum +
                             (((line as Map)['total'] as num?)?.toInt() ?? 0));
-                revenue += gross - ((row['discountVnd'] as num?)?.toInt() ?? 0);
+                revenue += gross + ((row['surchargeVnd'] as num?)?.toInt() ?? 0) - ((row['discountVnd'] as num?)?.toInt() ?? 0);
                 cogs += lines.fold<int>(
                     0,
                     (sum, line) =>

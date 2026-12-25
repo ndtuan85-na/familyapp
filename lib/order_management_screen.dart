@@ -140,7 +140,7 @@ class _OrderManagementScreenState extends State<OrderManagementScreen> {
       final row = doc.data();
       return subtotal +
           ((row['grossVnd'] as num?)?.toInt() ?? 0) +
-          ((row['feeVnd'] as num?)?.toInt() ?? 0) -
+          ((row['feeVnd'] as num?)?.toInt() ?? 0) + ((row['surchargeVnd'] as num?)?.toInt() ?? 0) -
           ((row['discountVnd'] as num?)?.toInt() ?? 0);
     });
     return Card(
@@ -166,7 +166,7 @@ class _OrderManagementScreenState extends State<OrderManagementScreen> {
     final isPending = rowStatus == 'pending';
     final total = (row['grossVnd'] as num?)?.toInt() ?? 0;
     final net = total +
-        ((row['feeVnd'] as num?)?.toInt() ?? 0) -
+        ((row['feeVnd'] as num?)?.toInt() ?? 0) + ((row['surchargeVnd'] as num?)?.toInt() ?? 0) -
         ((row['discountVnd'] as num?)?.toInt() ?? 0);
     final overdue =
         isPending && scheduled != null && scheduled.isBefore(DateTime.now());
