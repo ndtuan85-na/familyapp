@@ -171,7 +171,7 @@ class _DeliveryPlannerScreenState extends State<DeliveryPlannerScreen> {
                 child: Padding(
                     padding: const EdgeInsets.all(14),
                     child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
                           Text('Lập một lịch cho nhiều khách',
                               style: Theme.of(context).textTheme.titleMedium),
@@ -192,7 +192,9 @@ class _DeliveryPlannerScreenState extends State<DeliveryPlannerScreen> {
                               onPressed: _chooseDate,
                               icon: const Icon(Icons.schedule),
                               label: Text(_date.format(scheduled))),
+                          const SizedBox(height: 16),
                           DropdownButtonFormField<int>(
+                              isExpanded: true,
                               value: remindHours,
                               decoration: const InputDecoration(
                                   labelText: 'Nhắc trước giờ giao'),
@@ -205,6 +207,7 @@ class _DeliveryPlannerScreenState extends State<DeliveryPlannerScreen> {
                               onChanged: (v) {
                                 if (v != null) setState(() => remindHours = v);
                               }),
+                          const SizedBox(height: 16),
                           TextField(
                               controller: note,
                               maxLength: 500,

@@ -369,7 +369,7 @@ class _BookkeepingState extends State<BookkeepingScreen> {
       } catch (_) {
         // Preserve the original error when local storage cannot be read.
       }
-      var detail = 'v8.8.8 · $e';
+      var detail = 'v8.8.9 · $e';
       if (detail.contains('not-found') || detail.contains('NOT_FOUND')) {
         detail =
             'Không tìm thấy dữ liệu cần thiết. Kiểm tra lại danh mục và khách hàng/nhà cung cấp.';
@@ -757,8 +757,6 @@ class _BookkeepingState extends State<BookkeepingScreen> {
                                         : () =>
                                             _chooseProduct(selectableDocs, i),
                                   ),
-                                  if (lines[i].product == null)
-                                    Text('Bắt buộc chọn mặt hàng', style: TextStyle(color: Theme.of(context).colorScheme.error)),
                                   if (kind == 'sale')
                                     Padding(
                                       padding: const EdgeInsets.only(top: 6),
@@ -847,8 +845,8 @@ class _BookkeepingState extends State<BookkeepingScreen> {
               decoration: InputDecoration(
                   labelText: kind == 'sale' ? 'Khách đã trả (đ)' : 'Đã trả nhà cung cấp (đ)')),
           Wrap(spacing: 8, children: [
-            TextButton(onPressed: () => setState(() => paid.text = '0'), child: const Text('Chưa trả / thu')),
-            TextButton(onPressed: () => setState(() => paid.text = '${dueBeforePayment.toInt()}'), child: const Text('Thanh toán đủ')),
+            OutlinedButton(onPressed: () => setState(() => paid.text = '0'), child: Text(kind == 'sale' ? 'Chưa thu tiền' : 'Chưa trả tiền')),
+            FilledButton.tonal(onPressed: () => setState(() => paid.text = '${dueBeforePayment.toInt()}'), child: const Text('Thanh toán đủ')),
           ]),
           TextButton.icon(
             onPressed: () => setState(() => showAdjustments = !showAdjustments),
@@ -866,6 +864,9 @@ class _BookkeepingState extends State<BookkeepingScreen> {
             TextField(controller: discount, keyboardType: TextInputType.number,
               onChanged: (_) => setState(() {}), decoration: const InputDecoration(labelText: 'Giảm giá (đ)')),
           ],
+          const SizedBox(height: 16),
+          const Text('Chi phí ngoài đơn', style: TextStyle(fontWeight: FontWeight.w700)),
+          const SizedBox(height: 8),
           OutlinedButton.icon(onPressed:()=>Navigator.push(context,MaterialPageRoute(builder:(_)=>const ExpenseManagementScreen(startWithAdd:true))),
             icon:const Icon(Icons.local_shipping_outlined),label:const Text('Chi phí gửi xe / hao phí khác')),
           const Text('Ghi riêng khoản trả bên ngoài; không cộng vào nợ nhà cung cấp.',style:TextStyle(fontSize:12)),
@@ -942,7 +943,7 @@ class _BookkeepingState extends State<BookkeepingScreen> {
                 const Expanded(child: Text('Tổng phải thanh toán', style: TextStyle(fontSize: 12))),
                 Flexible(child: Text(_formatVnd(dueBeforePayment.toInt()), textAlign: TextAlign.end, style: const TextStyle(fontSize: 19, fontWeight: FontWeight.w800))),
               ]),
-              if(_draftError()!=null) Text(_draftError()!,maxLines:2,overflow:TextOverflow.ellipsis,style:TextStyle(color:Theme.of(context).colorScheme.error,fontSize:12)),
+              if(_draftError()!=null) Text(_draftError()!,maxLines:2,overflow:TextOverflow.ellipsis,style:TextStyle(color:Theme.of(context).colorScheme.onSurfaceVariant,fontSize:12)),
               const SizedBox(height: 8),
               FilledButton.icon(
                 onPressed: busy || paymentInvalid || _draftError() != null ? null : save,

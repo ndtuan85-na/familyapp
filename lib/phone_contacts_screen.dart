@@ -47,20 +47,20 @@ class _PhoneContactsState extends State<PhoneContactsScreen>{
     try{
       // Invoke immediately from the button's user gesture.
       final selected=await pickPhoneContacts();
-      if(mounted&&selected.isNotEmpty)setState((){rows=selected;query='';status='';saved=false;});
+      if(mounted&&sameSession&&selected.isNotEmpty)setState((){rows=selected;query='';status='';saved=false;});
     }catch(_){if(mounted)setState(()=>status='Không mở được danh bạ. Hãy chọn tệp .vcf hoặc nhập/dán thông tin.');}
     finally{if(mounted)setState(()=>busy=false);}
   }
   Future<void> _openFile() async {
     setState(()=>busy=true);
     try{
-      final result=await FilePicker.platform.pickFiles(type:FileType.any,withData:true,allowMultiple:false);
+      final result=await FilePicker.platform.pickFiles(type:FileType.custom,allowedExtensions:['vcf'],withData:true,allowMultiple:false);
       if(result==null||!mounted)return;
       final file=result.files.single;
       if(!file.name.toLowerCase().endsWith('.vcf')||file.size>5*1024*1024||file.bytes==null)throw const FormatException('Chọn tệp .vcf tối đa 5 MB.');
       final parsed=parseContactVcards(utf8.decode(file.bytes!).replaceFirst('\uFEFF',''));
       if(parsed.isEmpty)throw const FormatException('Không tìm thấy liên hệ vCard UTF-8.');
-      if(mounted)setState((){rows=parsed;query='';saved=false;status=parsed.length>=5000?'Chỉ hiển thị tối đa 5.000 mục.':'';});
+      if(mounted&&sameSession)setState((){rows=parsed;query='';saved=false;status=parsed.length>=5000?'Chỉ hiển thị tối đa 5.000 mục.':'';});
     }catch(e){if(mounted)setState(()=>status='Không đọc được tệp danh bạ: $e');}
     finally{if(mounted)setState(()=>busy=false);}
   }
@@ -80,24 +80,39 @@ class _PhoneContactsState extends State<PhoneContactsScreen>{
   @override
   Widget build(BuildContext context){
     final visible=CustomerSearch.ordered(rows,query,name:(r)=>r['name']??'',phone:(r)=>r['phone']??'');
-    return Scaffold(appBar:AppBar(title:const Text('Chọn từ danh bạ')),body:SafeArea(child:ListView.builder(itemCount:visible.length+1,itemBuilder:(context,index){
-      if(index>0){final row=visible[index-1];return ListTile(leading:const Icon(Icons.person_outline),title:Text(row['name']??''),subtitle:Text(row['phone']??''),onTap:()=>_use(row));}
-      return 
-      Padding(padding:const EdgeInsets.all(16),child:Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
-        if(phonePickerAvailable()) FilledButton.icon(onPressed:busy?null:_selectNative,icon:const Icon(Icons.contacts_outlined),label:const Text('Mở danh bạ điện thoại'))
-        else if(rows.isEmpty) const Text('Safari/PWA chưa cho phép mở danh bạ trực tiếp. Trên iPhone: Danh bạ → Danh sách → giữ danh sách → Xuất → Lưu vào Tệp. Nhập tệp một lần rồi lưu trên máy.'),
-        OutlinedButton.icon(onPressed:busy?null:_openFile,icon:const Icon(Icons.folder_open),label:const Text('Chọn tệp danh bạ (.vcf)')),
+    return Scaffold(appBar:AppBar(title:const Text('Danh bạ khách hàng'),actions:[
+      IconButton(tooltip:'Nhập hoặc cập nhật danh bạ',onPressed:busy?null:_openFile,icon:const Icon(Icons.file_upload_outlined)),
+      IconButton(tooltip:'Nhập tay',onPressed:busy?null:()=>_use({}),icon:const Icon(Icons.person_add_alt_1)),
+    ]),body:SafeArea(child:Column(children:[
+      Padding(padding:const EdgeInsets.fromLTRB(16,12,16,8),child:TextField(
+        enabled:rows.isNotEmpty,decoration:const InputDecoration(prefixIcon:Icon(Icons.search),hintText:'Tìm tên hoặc số điện thoại'),onChanged:(v)=>setState(()=>query=v))),
+      if(busy)const LinearProgressIndicator(),
+      if(status.isNotEmpty)Padding(padding:const EdgeInsets.all(12),child:Text(status)),
+      if(rows.isEmpty)Expanded(child:SingleChildScrollView(padding:const EdgeInsets.all(16),child:Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
+        if(phonePickerAvailable()) FilledButton.icon(onPressed:busy?null:_selectNative,icon:const Icon(Icons.contacts_outlined),label:const Text('Mở danh bạ điện thoại')),
+        const Text('Trên iPhone: mở Danh bạ → Danh sách → giữ danh sách → Xuất → Lưu vào Tệp. Sau đó nhập tệp .vcf tại đây.'),
+        const SizedBox(height:16),
+        FilledButton.icon(onPressed:busy?null:_openFile,icon:const Icon(Icons.folder_open),label:const Text('Nhập danh bạ (.vcf)')),
         TextButton.icon(onPressed:busy?null:()=>_use({}),icon:const Icon(Icons.edit_outlined),label:const Text('Nhập hoặc dán tên, số điện thoại')),
-        if(rows.isNotEmpty) Wrap(spacing:8,children:[
-          if(saved)const Chip(avatar:Icon(Icons.check_circle_outline),label:Text('Đã lưu trên máy')),
-          if(!saved)FilledButton.tonalIcon(onPressed:busy?null:_remember,icon:const Icon(Icons.save_outlined),label:const Text('Lưu danh bạ trên máy')),
-          TextButton.icon(onPressed:busy?null:_forget,icon:const Icon(Icons.delete_outline),label:const Text('Xóa danh bạ trên máy')),
-        ]),
-        const Text('Chỉ khách được chọn mới đồng bộ. Nếu lưu danh bạ, dữ liệu nằm trên trình duyệt này; có thể xóa bất cứ lúc nào.',style:TextStyle(fontSize:12)),
-        if(busy)const LinearProgressIndicator(),
-        if(status.isNotEmpty)Text(status),
-        if(rows.isNotEmpty)TextField(decoration:const InputDecoration(prefixIcon:Icon(Icons.search),labelText:'Tìm tên hoặc số điện thoại'),onChanged:(v)=>setState(()=>query=v)),
-      ]));
-    })));
+      ]))) else ...[
+        Padding(padding:const EdgeInsets.symmetric(horizontal:16),child:Wrap(spacing:8,children:[
+          Text('${visible.length} liên hệ'),
+          if(saved)const Text('Đã lưu trên máy') else TextButton(onPressed:busy?null:_remember,child:const Text('Lưu danh bạ trên máy')),
+          TextButton(onPressed:busy?null:_forget,child:const Text('Xóa bản lưu')),
+          if(phonePickerAvailable())TextButton(onPressed:busy?null:_selectNative,child:const Text('Mở danh bạ điện thoại')),
+        ])),
+        const Divider(height:1),
+        Expanded(child:visible.isEmpty?const Center(child:Text('Không tìm thấy liên hệ')):ListView.builder(itemCount:visible.length,itemBuilder:(context,index){
+          final row=visible[index];final name=row['name']??'';
+          final group=CustomerSearch.fold(name);final letter=group.isEmpty?'#':group.substring(0,1).toUpperCase();
+          final previous=index==0?'':CustomerSearch.fold(visible[index-1]['name']??'');
+          return Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
+            if(query.isEmpty&&(previous.isEmpty||previous.substring(0,1).toUpperCase()!=letter))Padding(padding:const EdgeInsets.fromLTRB(16,12,16,4),child:Text(letter,style:const TextStyle(fontWeight:FontWeight.bold))),
+            ListTile(leading:CircleAvatar(child:Text(letter)),title:Text(name),subtitle:Text(row['phone']??''),trailing:const Icon(Icons.chevron_right),onTap:busy?null:()=>_use(row)),
+          ]);
+        })),
+      ],
+      const Padding(padding:EdgeInsets.all(12),child:Text('Chỉ liên hệ được chọn mới đồng bộ. Bản lưu danh bạ chỉ nằm trên thiết bị.',style:TextStyle(fontSize:12))),
+    ])));
   }
 }

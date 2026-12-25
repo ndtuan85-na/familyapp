@@ -48,6 +48,7 @@ class SeafoodApp extends StatelessWidget {
                   borderRadius: BorderRadius.circular(20),
                   side: const BorderSide(color: Color(0xffe7eeeb)))),
           inputDecorationTheme: InputDecorationTheme(
+              floatingLabelBehavior: FloatingLabelBehavior.always,
               filled: true,
               fillColor: Colors.white,
               border: OutlineInputBorder(

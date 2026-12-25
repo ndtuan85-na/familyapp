@@ -100,7 +100,7 @@ class _ExpenseManagementScreenState extends State<ExpenseManagementScreen> {
               const Align(
                 alignment: Alignment.centerLeft,
                 child: Text(
-                    'Dùng cho chi phí hoạt động chung. Tiền trả nhà cung cấp ghi ở phiếu trả; phí trả trực tiếp nhà cung cấp ghi trong phiếu nhập. Phí xe và hao phí trả bên ngoài ghi tại đây; không nhập trùng.'),
+                    'Ghi phí xe, ship và chi phí chung. Không ghi lại khoản đã có trong phiếu nhập hoặc phiếu trả nợ.'),
               ),
               const SizedBox(height: 12),
               DropdownButtonFormField<String>(
@@ -135,8 +135,8 @@ class _ExpenseManagementScreenState extends State<ExpenseManagementScreen> {
               const SizedBox(height: 12),
               SegmentedButton<String>(
                 segments: const [
-                  ButtonSegment(value: 'day', label: Text('Cho một ngày')),
-                  ButtonSegment(value: 'month', label: Text('Cho một tháng')),
+                  ButtonSegment(value: 'day', label: Text('Theo ngày')),
+                  ButtonSegment(value: 'month', label: Text('Theo tháng')),
                 ],
                 selected: {periodType},
                 onSelectionChanged: (value) =>
