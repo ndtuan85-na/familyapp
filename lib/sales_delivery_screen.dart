@@ -1,3 +1,4 @@
+import 'pending_order_summary.dart';
 import 'field_caption.dart';
 import 'dart:async';
 import 'package:cloud_firestore/cloud_firestore.dart';
@@ -25,7 +26,8 @@ String _date(DateTime? d) => d == null ? '' : DateFormat('dd/MM/yyyy HH:mm').for
 DateTime? _timestamp(dynamic x) => x is Timestamp ? x.toDate().toLocal() : x is String ? DateTime.tryParse(x)?.toLocal() : null;
 
 class SalesDeliveryScreen extends StatefulWidget {
-  const SalesDeliveryScreen({super.key, this.initialFilter = SaleFilter.pending});
+  const SalesDeliveryScreen({super.key, this.initialFilter = SaleFilter.pending, this.pendingOnly = false});
+  final bool pendingOnly;
   final SaleFilter initialFilter;
   @override
   State<SalesDeliveryScreen> createState() => _SalesDeliveryScreenState();
@@ -40,6 +42,8 @@ class _SalesDeliveryScreenState extends State<SalesDeliveryScreen> {
   SaleSort sort=SaleSort.priority;
   DateTimeRange? range;
   String query = '';
+  bool packing = false;
+  final Map<String, String> packed = {};
   final busy = <String>{}, selected = <String>{};
   Stream<_Snapshot>? orders, customers;
   StreamSubscription<void>? localChanges;
@@ -180,7 +184,7 @@ class _SalesDeliveryScreenState extends State<SalesDeliveryScreen> {
         body: const Center(child: Text('Đăng nhập lại tài khoản gia đình để xem đơn.')));
     }
     return Scaffold(
-      appBar: AppBar(title: const Text('Đơn bán & giao hàng'), actions: [
+      appBar: AppBar(title: Text(widget.pendingOnly ? 'Đơn chưa giao' : 'Đơn bán & giao hàng'), actions: [
         IconButton(tooltip: 'Phiếu chờ đồng bộ', icon: const Icon(Icons.cloud_upload_outlined),
           onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const PendingSyncScreen()))),
       ]),
@@ -211,7 +215,7 @@ class _SalesDeliveryScreenState extends State<SalesDeliveryScreen> {
             children: [
               Card(child: Padding(padding: const EdgeInsets.all(14), child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
                 Wrap(spacing: 8,runSpacing: 6,children: [
-                  for(final f in [SaleFilter.overdue,SaleFilter.pending,SaleFilter.delivered,SaleFilter.all,SaleFilter.cancelled])
+                  for(final f in (widget.pendingOnly ? [SaleFilter.pending] : [SaleFilter.overdue,SaleFilter.pending,SaleFilter.delivered,SaleFilter.all,SaleFilter.cancelled]))
                     ChoiceChip(avatar:Icon(f==SaleFilter.overdue?Icons.warning_amber_rounded:f==SaleFilter.pending?Icons.local_shipping_outlined:f==SaleFilter.delivered?Icons.check_circle_outline:f==SaleFilter.cancelled?Icons.cancel_outlined:Icons.list_alt,size:17),
                       label: Text('${saleFilterLabel(f)} · ${count(f)}'), selected: filter==f,
                       selectedColor:StatusPill.colors(f==SaleFilter.overdue?StatusTone.urgent:f==SaleFilter.delivered?StatusTone.success:StatusTone.info).$1,
@@ -254,13 +258,27 @@ class _SalesDeliveryScreenState extends State<SalesDeliveryScreen> {
                 const SizedBox(height:8),
                 FilledButton.icon(onPressed:unknown||rows.isEmpty?null:()=>_export(rows,now,cached),icon:const Icon(Icons.download_outlined),label:const Text('Xuất danh sách CSV')),
               ]))),
-              if(includedSelected.isNotEmpty) Card(child:Padding(padding:const EdgeInsets.all(10),child:Wrap(spacing:8,runSpacing:8,children:[
+              if(widget.pendingOnly) Wrap(spacing:8, children:[
+                ChoiceChip(label:const Text('Theo khách hàng'),selected:!packing,onSelected:(_)=>setState(()=>packing=false)),
+                ChoiceChip(label:const Text('Soạn hàng'),selected:packing,onSelected:(_)=>setState(()=>packing=true)),
+                TextButton.icon(onPressed:rows.isEmpty?null:() async {
+                  final text=pendingCustomers(rows).values.map((group)=>'${group.first.name}: ${group.map((r)=>r.items).join('; ')}').join('\n');
+                  await Clipboard.setData(ClipboardData(text:text));
+                  if(mounted) _message('Đã sao chép danh sách để gửi Zalo.');
+                },icon:const Icon(Icons.copy),label:const Text('Sao chép danh sách')),
+              ]),
+              if(includedSelected.isNotEmpty && !packing) Card(child:Padding(padding:const EdgeInsets.all(10),child:Wrap(spacing:8,runSpacing:8,children:[
                 TextButton(onPressed:()=>setState(selected.clear),child:Text('Bỏ chọn (${includedSelected.length})')),
                 FilledButton(onPressed:busy.isNotEmpty||localError||loadingLocal?null:()=>_action(includedSelected,confirm:true),child:Text('Xác nhận ${includedSelected.length} đơn đã giao')),
               ]))),
               if(unknown)
                 const Card(child:ListTile(title:Text('Chưa có danh sách xác nhận từ máy chủ'),subtitle:Text('Kết nối mạng để xem đơn của cả hai thành viên.')))
               else if(rows.isEmpty) const Card(child:ListTile(title:Text('Không có đơn phù hợp')))
+              else if(widget.pendingOnly && packing) ..._packingCards(rows)
+              else if(widget.pendingOnly) ...pendingCustomers(rows).values.map((group)=>Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
+                Padding(padding:const EdgeInsets.all(8),child:Text('${group.first.name} · ${group.length} đơn',style:const TextStyle(fontWeight:FontWeight.bold,color:_green))),
+                for(final row in group) _rowCard(row,now,od.metadata.isFromCache||od.metadata.hasPendingWrites),
+              ]))
               else for(final row in rows) _rowCard(row,now,od.metadata.isFromCache||od.metadata.hasPendingWrites),
               const SizedBox(height:6),
               const Text('Đơn cũ đã xác nhận xuất được xếp vào Đã giao theo quy trình trước đây. Đơn chưa giao không làm giảm kho cho đến khi xác nhận.',style:TextStyle(fontSize:12,color:Colors.grey)),
@@ -269,6 +287,18 @@ class _SalesDeliveryScreenState extends State<SalesDeliveryScreen> {
         });
       })),
     );
+  }
+
+  List<Widget> _packingCards(List<SaleRow> rows) {
+    final items=packingItems(rows);
+    return [const Padding(padding:EdgeInsets.all(8),child:Text('Đánh dấu soạn hàng chỉ lưu trong màn hình này, không xác nhận giao hoặc thay đổi kho.')),
+      for(final entry in items.entries) CheckboxListTile(
+        key:ValueKey(entry.key),
+        value:packed[entry.key]=='${entry.value.milli}:${(entry.value.orders.toList()..sort()).join(',')}',
+        onChanged:(v)=>setState((){if(v==true){packed[entry.key]='${entry.value.milli}:${(entry.value.orders.toList()..sort()).join(',')}';}else{packed.remove(entry.key);}}),
+        title:Text('${pendingQuantity(entry.value.milli)} ${entry.value.unit} ${entry.value.name}'),
+        subtitle:Text('${entry.value.orders.length} đơn'),
+      )];
   }
 
   Widget _rowCard(SaleRow row,DateTime now,bool orderCached) {
@@ -289,6 +319,7 @@ class _SalesDeliveryScreenState extends State<SalesDeliveryScreen> {
             Padding(padding:const EdgeInsets.symmetric(vertical:4),child:StatusPill(row.statusLabel(now),tone,overdue?Icons.warning_amber_rounded:row.delivered?Icons.check_circle_outline:row.cancelled?Icons.cancel_outlined:Icons.schedule)),
             if(overdue)Text('Trễ $delay',style:TextStyle(color:statusColor,fontWeight:FontWeight.w700)),
             Text(row.phone.isEmpty?'Chưa có SĐT':row.phone),
+            if(widget.pendingOnly) for(final line in row.lines) Text('${pendingQuantity((line['quantityMilli'] as num?)?.toInt()??0)} ${line['unit']??''} ${line['productName']??line['productId']??'Mặt hàng'}'),
             Text('Hẹn: ${row.scheduled==null?'Chưa rõ':_date(row.scheduled)}'),
             if(row.pending&&row.scheduled==null)const StatusPill('Chưa có giờ hẹn',StatusTone.attention,Icons.event_busy),
             if(row.delivered)Text('Đã giao: ${_date(row.confirmed)}'),

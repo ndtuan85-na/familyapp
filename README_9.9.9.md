@@ -1,0 +1,4 @@
+# Tam An 9.9.9 (999)
+Based on 7.7.8. New dedicated pending-only sales view from overview and orders tab; customer grouping by ID (anonymous orders kept separate), visible item quantities, packing totals by product ID and unit, temporary packing checklist, clipboard summary for Zalo. Existing edit/cancel/confirm workflow reused. Checklist is screen-local, not shared or persisted. Cached data warning remains. Existing 42 Node/Python contract checks passed; new Dart test added but not run (Flutter SDK unavailable).
+
+Not implemented: legacy reservation migration, server Functions/rules enforcement, stocktake/waste, additional income, new profit reports, order cloning, direct calling, new audit or backup features. Existing 7.7.8 reservation restrictions remain. Resolve old pending orders before new sales; do not mix versions. Test on staging and two devices before production.
