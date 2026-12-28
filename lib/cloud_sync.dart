@@ -238,7 +238,7 @@ class CloudSync {
     }
   }
 
-  Future<bool> queueOrderAction(String type, String orderId, {int? expectedRevision}) async {
+  Future<bool> queueOrderAction(String type, String orderId, {int? expectedRevision, int deliveryPaidVnd = 0, String deliveryMethod = "cash", String deliveryFund = "self"}) async {
     if (!['confirmOrder', 'cancelOrder'].contains(type)) {
       throw ArgumentError('Thao tác phiếu không hợp lệ.');
     }
@@ -265,7 +265,7 @@ class CloudSync {
       await sync();
       return !await Store.instance.hasPendingOperation(prior.id);
     }
-    return queueAndSync(type, {'orderId': orderId, if(expectedRevision!=null)'expectedRevision':expectedRevision}, id: '${type}_$orderId');
+    return queueAndSync(type, {'orderId': orderId, 'deliveryPaidVnd':deliveryPaidVnd, 'deliveryMethod':deliveryMethod, 'deliveryFund':deliveryFund, if(expectedRevision!=null)'expectedRevision':expectedRevision}, id: '${type}_$orderId');
   }
 
   /// Remove only a definitively stale local delivery/cancellation intent,
@@ -395,7 +395,7 @@ class CloudSync {
               await FamilyApi.createOrder(payload).timeout(_writeTimeout);
               break;
             case 'confirmOrder':
-              await FamilyApi.confirmOrder('${payload['orderId']}',expectedRevision:(payload['expectedRevision'] as num?)?.toInt())
+              await FamilyApi.confirmOrder('${payload['orderId']}',deliveryPaidVnd:(payload['deliveryPaidVnd'] as num?)?.toInt()??0,deliveryMethod:'${payload['deliveryMethod']??'cash'}',deliveryFund:'${payload['deliveryFund']??'self'}',expectedRevision:(payload['expectedRevision'] as num?)?.toInt())
                   .timeout(_writeTimeout);
               break;
             case 'cancelOrder':

@@ -1,3 +1,4 @@
+import 'growth_dashboard.dart';
 import 'inventory_report_screen.dart';
 import 'activity_badge.dart';
 import 'status_style.dart';
@@ -426,6 +427,7 @@ class _OverviewDataState extends State<_OverviewData> {
         )),
       ]);
     }),
+    Card(child:ListTile(leading:const Icon(Icons.insights),title:const Text('Phân tích kinh doanh'),trailing:const Icon(Icons.chevron_right),onTap:()=>Navigator.push(context,MaterialPageRoute(builder:(_)=>const GrowthDashboard())))),
     const SizedBox(height:8),
     StreamBuilder<_Snapshot>(stream: documents, builder: (_, snap) {
       if (snap.hasError) return _streamError();

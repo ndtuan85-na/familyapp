@@ -55,6 +55,9 @@ class FamilyApi {
         normalized['salePriceVnd'] =
             _int(line['salePriceVnd'], 'Giá bán sau nhập');
       }
+      for(final key in ['saleWholesaleVnd','retailThresholdMilli','retailThresholdVnd']) {
+        if(line[key]!=null) normalized[key]=_int(line[key],key);
+      }
       rows.add(normalized);
     }
     return {'lines': rows};
@@ -312,6 +315,8 @@ class FamilyApi {
       p['lastPurchaseVnd'] = ((l['unitPrice'] as int) * 1000 / (l['factorMilli'] as int)).round();
       final salePrice = l['salePriceVnd'];
       if (salePrice is int && salePrice > 0) p['retailVnd'] = salePrice;
+      if(l['saleWholesaleVnd'] is int && l['saleWholesaleVnd']>0) {p['wholesaleVnd']=l['saleWholesaleVnd'];p['wholesaleConfigured']=true;}
+      if(l['retailThresholdMilli'] is int && l['retailThresholdVnd'] is int) {p['retailThresholdMilli']=l['retailThresholdMilli'];p['retailThresholdVnd']=l['retailThresholdVnd'];}
     }
     return updates;
   }
@@ -588,7 +593,7 @@ class FamilyApi {
     }
   }
 
-  static Future<Map<String, dynamic>> confirmOrder(String orderId, {int? expectedRevision}) async {
+  static Future<Map<String, dynamic>> confirmOrder(String orderId, {int? expectedRevision, int deliveryPaidVnd = 0, String deliveryMethod = "cash", String deliveryFund = "self"}) async {
     final actor = uid;
     final hid = household;
     DocumentReference<Map<String, dynamic>> scopedDoc(String collectionName, String docId) =>
@@ -646,7 +651,10 @@ class FamilyApi {
       }
       final kind = '${o['kind']}';
       final surcharge = kind == 'sale' ? _int(o['surchargeVnd']??0,'Phụ thu') : 0;
-      final paid = _int(o['paidVnd'] ?? 0, 'Tiền thanh toán'),
+      final priorPaid = _int(o['paidVnd'] ?? 0, 'Tiền thanh toán');
+      final extraPaid = _int(deliveryPaidVnd, 'Tiền thu khi giao');
+      if (extraPaid < 0 || (kind != 'sale' && extraPaid != 0) || !['cash','bank'].contains(deliveryMethod) || !['self','other'].contains(deliveryFund)) throw StateError('Thông tin thu tiền không hợp lệ.');
+      final paid = orderGross([priorPaid, extraPaid]),
           fee = _int(o['feeVnd'] ?? 0, 'Chi phí'),
           discount = _int(o['discountVnd'] ?? 0, 'Chiết khấu');
       var gross = 0, cogs = 0;
@@ -702,18 +710,7 @@ class FamilyApi {
       // A confirmed purchase establishes the current sale price and last buy cost.
       // Keep all transaction reads above this point to satisfy Firestore transactions.
       if (kind == 'purchase') {
-        final productUpdates = <String, Map<String, dynamic>>{};
-        for (final line in lines) {
-          final productId = '${line['productId']}';
-          final factor = line['factorMilli'] as int;
-          final baseUnitCost =
-              ((line['unitPrice'] as int) * 1000 / factor).round();
-          final update = productUpdates.putIfAbsent(productId, () => {});
-          update['lastPurchaseVnd'] = baseUnitCost;
-          final salePrice = line['salePriceVnd'];
-          if (salePrice is int && salePrice > 0)
-            update['retailVnd'] = salePrice;
-        }
+        final productUpdates = _purchasePriceUpdates(lines);
         for (final entry in productUpdates.entries) {
           if (entry.value.isNotEmpty) {
             tx.set(scopedDoc('products', entry.key), entry.value,
@@ -734,6 +731,11 @@ class FamilyApi {
         'surchargeVnd': surcharge,
         'discountVnd': discount,
         'paidVnd': paid,
+        if (kind == 'sale') 'deliveryPaidVnd': extraPaid,
+        if (kind == 'sale') 'advancePaidVnd': priorPaid,
+        if (kind == 'sale') 'advanceRecordedBy': o['createdBy'],
+        if (kind == 'sale') 'deliveryPaymentMethod': deliveryMethod,
+        if (kind == 'sale') 'deliveryFund': deliveryFund,
         'dueVnd': due,
         'returnedMilli': <String, int>{},
         'status': 'posted',
@@ -753,6 +755,10 @@ class FamilyApi {
       tx.update(orderRef, {
         'status': 'confirmed',
         if (kind == 'sale') 'deliveryConfirmed': true,
+        if (kind == 'sale') 'paidVnd': paid,
+        if (kind == 'sale') 'deliveryPaidVnd': extraPaid,
+        if (kind == 'sale') 'deliveryPaymentMethod': deliveryMethod,
+        if (kind == 'sale') 'deliveryFund': deliveryFund,
         'confirmedBy': actor,
         'confirmedAt': FieldValue.serverTimestamp(),
         'documentId': docRef.id

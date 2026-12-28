@@ -1,3 +1,4 @@
+import 'money_input.dart';
 import 'pending_order_summary.dart';
 import 'field_caption.dart';
 import 'dart:async';
@@ -131,6 +132,25 @@ class _SalesDeliveryScreenState extends State<SalesDeliveryScreen> {
     finally{if(mounted){setState(()=>busy.remove(row.id));await _readLocal();}}
   }
 
+  Future<({int paid,String method,String fund})?> _deliveryPayment(SaleRow row) async {
+    final due = row.unpaidAtOrder < 0 ? 0 : row.unpaidAtOrder;
+    final controller = TextEditingController(text: '0');
+    var method = 'cash', fund = 'self';
+    final result = await showDialog<({int paid,String method,String fund})>(context:context,builder:(ctx)=>StatefulBuilder(builder:(ctx,refresh){
+      final paid = int.tryParse(controller.text.replaceAll('.','')) ?? 0;
+      return AlertDialog(title:const Text('Giao hàng & thu tiền'),content:SingleChildScrollView(child:Column(mainAxisSize:MainAxisSize.min,crossAxisAlignment:CrossAxisAlignment.stretch,children:[
+        Text(row.name),Text('Còn phải thu: ${_vnd(due)}'),const SizedBox(height:12),
+        const Text('Số tiền thực nhận'),TextField(controller:controller,keyboardType:TextInputType.number,inputFormatters:const [MoneyInput()],onChanged:(_)=>refresh((){})),
+        Wrap(spacing:8,children:[TextButton(onPressed:()=>refresh(()=>controller.text='0'),child:const Text('Chưa thu')),TextButton(onPressed:()=>refresh(()=>controller.text=moneyText(due)),child:const Text('Thu đủ'))]),
+        if(paid>0)...[const Text('Hình thức'),DropdownButton<String>(isExpanded:true,value:method,items:const [DropdownMenuItem(value:'cash',child:Text('Tiền mặt')),DropdownMenuItem(value:'bank',child:Text('Chuyển khoản'))],onChanged:(v)=>refresh((){method=v!;fund='self';})),
+        if(method=='bank') DropdownButton<String>(isExpanded:true,value:fund,items:const [DropdownMenuItem(value:'self',child:Text('Tài khoản của tôi')),DropdownMenuItem(value:'other',child:Text('Tài khoản người còn lại'))],onChanged:(v)=>refresh(()=>fund=v!)),
+        Text('Người thu: ${sync.currentUser?.email ?? owner}'),],
+        Text('Còn nợ: ${_vnd(due-paid)}'),if(paid>due)const Text('Không được thu vượt số còn nợ.')
+      ])),actions:[TextButton(onPressed:()=>Navigator.pop(ctx),child:const Text('Hủy')),FilledButton(onPressed:paid>due?null:()=>Navigator.pop(ctx,(paid:paid,method:method,fund:fund)),child:const Text('Xác nhận'))]);
+    }));
+    controller.dispose();return result;
+  }
+
   Future<void> _action(List<SaleRow> rows, {required bool confirm}) async {
     if (!validSession || busy.isNotEmpty || loadingLocal || localError) return;
     final eligible = rows.where((r) => r.pending && !localActions.containsKey(r.id)).toList();
@@ -143,14 +163,16 @@ class _SalesDeliveryScreenState extends State<SalesDeliveryScreen> {
     final explanation = confirm
         ? '${singleOrderSummary}Chỉ xác nhận khi khách đã nhận hàng (kể cả bán tại chỗ). Tồn kho, sổ bán và công nợ được ghi đúng một lần khi máy chủ xác nhận. Nếu chưa có mạng, thao tác chờ đồng bộ.'
         : 'Chỉ hủy đơn chưa giao. Đơn đã xác nhận phải xử lý bằng nghiệp vụ trả hàng.';
-    if (!await _ask(title, explanation) || !mounted || !validSession || busy.isNotEmpty || localError || loadingLocal) return;
+    final payment = confirm && eligible.length == 1 ? await _deliveryPayment(eligible.first) : null;
+    if (confirm && eligible.length == 1 && payment == null) return;
+    if ((!(confirm && eligible.length == 1) && !await _ask(title, confirm ? '$explanation Không thu thêm tiền khi xác nhận nhiều đơn.' : explanation)) || !mounted || !validSession || busy.isNotEmpty || localError || loadingLocal) return;
     setState(() => busy.addAll(eligible.map((r)=>r.id)));
     var done = 0, queued = 0, failed = 0;
     String? lastError;
     for (final row in eligible) {
       if (!validSession) break;
       try {
-        final synced = await sync.queueOrderAction(confirm ? 'confirmOrder' : 'cancelOrder', row.id,expectedRevision:(row.data['revision'] as num?)?.toInt()??0);
+        final synced = await sync.queueOrderAction(confirm ? 'confirmOrder' : 'cancelOrder', row.id,deliveryPaidVnd:payment?.paid??0,deliveryMethod:payment?.method??'cash',deliveryFund:payment?.fund??'self',expectedRevision:(row.data['revision'] as num?)?.toInt()??0);
         if (synced) { done++; } else { queued++; }
       } catch(e) { failed++; lastError = '$e'; }
     }

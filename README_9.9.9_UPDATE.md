@@ -1,0 +1,6 @@
+# 9.9.9+999 - update
+- Single sale delivery: optional extra receipt, cash/bank, self/other bank destination, authenticated UID, atomic stock/debt/posting. Bulk delivery records no extra receipt. Existing advance is not collected again. Offline queue carries payment data.
+- Purchase form: wholesale and optional quantity threshold, retail threshold pricing on base-unit automatic sale lines. Manual sale prices and existing edited sale prices retained. Purchase edits retain current catalogue sale prices as before.
+- Growth dashboard: posted documents, 3/6/12 months, revenue, cost, recorded expenses, provisional profit, receipt/supplier payment attribution. Not a cash ledger; old advances cannot be reliably attributed and are shown separately where unknown. No bank integration.
+- Not implemented: full funds ledger/transfers/opening balances, historical price audit, server-only enforcement, legacy hold migration, complete cash flow and refund reporting, targets, top products, full financial reconciliation. Do not treat dashboard as accounting statement.
+- Flutter SDK unavailable; no compile/device/emulator verification. Existing Node and Python tests do not verify new Flutter UI. Same version number means update prompt may not appear; reload both devices after deploy and verify pending operations before switching.
