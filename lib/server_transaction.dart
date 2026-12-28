@@ -4,6 +4,7 @@ import 'package:flutter/services.dart' show rootBundle;
 import 'package:collection/collection.dart';
 import 'cloud_sync.dart';
 import 'order_amount.dart';
+import 'family_names.dart';
 
 class ServerStamp { const ServerStamp(); }
 const serverStamp = ServerStamp();
@@ -155,7 +156,6 @@ class FamilyServer {
   }
   static Future<List<QueryDocumentSnapshot<Map<String,dynamic>>>> _members(String h)async=>
       (await db.collection('members').where('householdId',isEqualTo:h).get(fresh)).docs;
-  static String _name(String a)=>'Quỹ ${a==actor?(CloudSync.instance.currentUser?.email??a):a}';
   static Future<void> _derive(FamilyTransaction tx,DocumentReference<Map<String,dynamic>> r,String a)async{
     final changes=<String,({Map<String,dynamic>? before,Map<String,dynamic>? after})>{};
     for(final k in tx.writes.keys.toList())changes[k]=(before:await tx.before(k),after:await tx.after(k));
@@ -204,7 +204,7 @@ class FamilyServer {
     }
     for(final e in delta.entries){
       final f=r.collection('cashFunds').doc('person_${e.key}'),old=(await tx.get(f)).data()??{};
-      tx.set(f,{'owner':e.key,'name':old['name']??_name(e.key),'balance':moneyInt(moneyInt(old['balance'])+e.value),'updatedAt':serverStamp},SetOptions(merge:true));
+      tx.set(f,{'owner':e.key,'name':fundName(f.id,{'owner':e.key,...old},email:e.key==a?CloudSync.instance.currentUser?.email:null,alias:CloudSync.instance.personAlias(e.key)),'balance':moneyInt(moneyInt(old['balance'])+e.value),'updatedAt':serverStamp},SetOptions(merge:true));
     }
   }
   static Future<Map<String,dynamic>> call(String name,Map<String,dynamic> data)async{
@@ -216,9 +216,11 @@ class FamilyServer {
         final members=await _members(h);
         for(final m in members){
           final f=r.collection('cashFunds').doc('person_${m.id}'),old=(await tx.get(f)).data();
-          final label=m.id==a?_name(a):'Quỹ ${m.data()['email']??m.data()['name']??m.id}';
+          final email=m.id==a?CloudSync.instance.currentUser?.email:m.data()['email']?.toString();
+          final alias=householdAlias(m.id,members.map((d)=>d.id));
+          final label=fundName(f.id,{'owner':m.id,'name':old?['name']??m.data()['name']},email:email,alias:alias);
           if(old==null)tx.set(f,{'owner':m.id,'name':label,'balance':0,'updatedAt':serverStamp});
-          else if(m.id==a&&old['name']!=label)tx.update(f,{'name':label});
+          else if(old['name']!=label)tx.update(f,{'name':label});
         }
         return {'ok':true};
       });

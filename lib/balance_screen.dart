@@ -195,7 +195,7 @@ class _PartyDebtScreenState extends State<PartyDebtScreen>{
             const Divider(),_line('Nợ cuối kỳ theo sổ',statement.closing,bold:true),
             if(statement.undated>0)_warning('${statement.undated} giao dịch thiếu ngày; báo cáo theo kỳ có thể chưa đầy đủ.'),
             OutlinedButton.icon(icon:const Icon(Icons.download_outlined),label:const Text('Xuất bảng đối soát CSV'),onPressed:()async{
-              try{await exportSalesCsv('cong_no_${DateFormat('yyyyMMdd_HHmm').format(DateTime.now())}.csv',debtStatementCsv(widget.partyName,widget.phone,statement,current,periodLabel,cached,_time));}
+              try{await exportSalesCsv('cong_no_${DateFormat('yyyyMMdd_HHmm').format(DateTime.now())}.csv',debtStatementCsv(widget.partyName,widget.phone,statement,current,periodLabel,cached,_time,actorLabel:CloudSync.instance.personName));}
               catch(e){if(context.mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text('Không xuất được: $e')));}
             }),
           ]))),
@@ -216,7 +216,7 @@ class _PartyDebtScreenState extends State<PartyDebtScreen>{
 Future<void> _showEvent(BuildContext context,DebtEvent e)=>showDialog<void>(context:context,builder:(ctx)=>AlertDialog(
   title:Text(e.label),content:SingleChildScrollView(child:Column(mainAxisSize:MainAxisSize.min,crossAxisAlignment:CrossAxisAlignment.start,children:[
     Text('Mã: ${e.reference}'),Text(_time(e.date)),
-    if(e.data['createdBy']!=null)Text(e.data['createdBy']==CloudSync.instance.currentUser?.uid?'Người ghi: tài khoản của bạn':'Người ghi: thành viên hộ gia đình khác'),
+    if(e.data['createdBy']!=null)Text('Người ghi: ${CloudSync.instance.personName(e.data['createdBy'])}'),
     if(e.increase!=0)_line('Tiền hàng',e.increase),if(e.reduction!=0)_line('Giảm công nợ',e.reduction),
     if(e.data['dueVnd']!=null)_line('Còn nợ phiếu hiện tại',debtAmount(e.data['dueVnd'])),
     if(e.data['previousBalanceVnd']!=null)_line('Nợ trước khi ghi phiếu',debtAmount(e.data['previousBalanceVnd'])),
@@ -330,6 +330,8 @@ class _SettlementScreenState extends State<SettlementScreen>{
         FieldCaption(label: 'Hình thức', child: DropdownButtonFormField<String>(value:method,decoration:const InputDecoration(),items:const [
           DropdownMenuItem(value:'Tiền mặt',child:Text('Tiền mặt')),DropdownMenuItem(value:'Chuyển khoản',child:Text('Chuyển khoản')),DropdownMenuItem(value:'Khác',child:Text('Khác')),
         ],onChanged:busy?null:(v){if(v!=null)setState(()=>method=v);})),
+        const SizedBox(height:8),
+        Text('Quỹ ${CloudSync.instance.personName(owner)} · ${collect?'Người thu':'Người chi'}: ${CloudSync.instance.personName(owner)}'),
         const SizedBox(height:12),
         FieldCaption(label: 'Ghi chú (không bắt buộc)', child: TextField(controller:note,enabled:!busy,maxLength:300,decoration:const InputDecoration(hintText:'Ví dụ: thanh toán tiền hàng tuần này'))),
         const Text('Không cần chọn đơn. Tiền được tự trừ vào các phiếu còn nợ cũ nhất; chỉ giảm công nợ, không ghi lại doanh thu/chi phí.'),

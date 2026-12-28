@@ -1,20 +1,20 @@
 # FamilyApp 9.9.9 Build 999 — Spark (miễn phí)
-Internal revision 20261228-spark. Thay thế bản FINAL yêu cầu Functions.
+Internal revision 20261228-spark-analytics. Giữ nguyên Version 9.9.9 Build 999. Thay thế bản SPARK FREE trước đó.
 Chỉ dùng Firebase Authentication (email/password), Firestore Spark, GitHub Pages và SQLite trên máy. Không gọi hoặc triển khai Cloud Functions, không dùng Cloud Storage. Không cần bật Blaze/thẻ thanh toán.
 
 ## Xử lý hai lỗi trong ảnh
 - firebase_functions/internal: bản trước gọi các hàm máy chủ chưa triển khai/không khả dụng. Bản Spark không gọi chúng.
-- cloud_firestore/permission-denied: quy tắc cũ không cấp phép các bảng mới. Cần cập nhật firestore.rules **một lần**. Không chuyển sang Test mode, không mở toàn bộ database.
+- cloud_firestore/permission-denied: quy tắc cũ không cấp phép các bảng mới. Cần cập nhật firestore.rules **một lần nếu chưa dùng bản Spark**. Nếu bản SPARK FREE đã chạy được sổ quỹ và mục tiêu, Rules ở bản này giống hệt, không cần Publish lại. Không chuyển sang Test mode, không mở toàn bộ database.
 
 ## Triển khai an toàn, một lần
 1. Đóng app trên cả hai điện thoại sau khi đã đồng bộ các phiếu chờ (phiếu bị lỗi nên giữ nguyên trên máy). Sao lưu JSON của ứng dụng. Không xóa dữ liệu thật, không đổi tài khoản, không tạo project mới. 
 2. Mở Firebase Console https://console.firebase.google.com/ → chọn dự án hiện tại seafood-38304 (xác nhận trùng lib/firebase_options.dart).
 3. Kiểm tra gói Spark. Nếu đang Spark, giữ nguyên. Nếu đã bật Blaze trước đây, kiểm tra các dịch vụ đang chạy và chi phí rồi tự quyết định hạ gói; bản này không yêu cầu Blaze. Không nhập thẻ.
-4. Vào Firestore Database → Rules. Mở tệp firestore.rules trong ZIP bằng Notepad/VS Code, copy **toàn bộ** nội dung, dán đè Rules hiện tại, bấm Publish. Không tự tạo thêm collection hoặc sửa members. Hai tài khoản cũ giữ nguyên.
+4. **Bỏ qua bước này nếu đã Publish Rules bản SPARK FREE trước đó.** Nếu chưa, vào Firestore Database → Rules. Mở tệp firestore.rules trong ZIP bằng Notepad/VS Code, copy **toàn bộ** nội dung, dán đè Rules hiện tại, bấm Publish. Không tự tạo thêm collection hoặc sửa members. Hai tài khoản cũ giữ nguyên.
    Phương án dùng CLI nếu đã cài và đăng nhập: `firebase deploy --only firestore:rules --project seafood-38304`. Chỉ chọn một trong hai cách. Không chạy deploy functions.
 5. Giải nén ZIP, chép đè toàn bộ mã nguồn vào repo FamilyApp; lưu ý thư mục ẩn .github và firebase.json. Không xóa .git. Commit/Push main qua GitHub Desktop một lần. Chờ Actions xanh; GitHub Pages sẽ cập nhật.
 6. Hai điện thoại mở lại app, chấp nhận cập nhật/refresh. Nếu có phiên đang mở, đóng rồi mở lại. Kiểm tra quỹ và mục tiêu. Không xóa cache nếu còn phiếu chưa đồng bộ.
-7. Mở Sổ quỹ: mỗi tài khoản có quỹ tự tạo, số dư được tự ghi theo chứng từ mới. Hai vợ chồng đối chiếu số dư thực và bổ sung đầu kỳ đúng một lần. Lịch sử trước bản này không tự cộng lại để tránh trùng. Máy thứ hai mở Sổ quỹ lần đầu để cập nhật tên email của mình.
+7. Mở Sổ quỹ: mỗi tài khoản có quỹ tự tạo, số dư được tự ghi theo chứng từ mới. Tên hiển thị tự đồng bộ thành Quỹ Tuấn và Quỹ Uyên. Không đổi UID, ID quỹ, số dư, lịch sử giao dịch hay tài khoản đăng nhập. Hai vợ chồng đối chiếu số dư thực và chỉ bổ sung đầu kỳ nếu chưa thực hiện trước đó. Lịch sử trước bản này không tự cộng lại để tránh trùng. Máy thứ hai mở Sổ quỹ lần đầu để cập nhật tên email của mình.
 8. Trên app, đặt mục tiêu tháng; kiểm tra đồng bộ hai máy. Nếu đã có dữ liệu cũ, lần đầu sẽ tự xây dựng tồn kê trong transaction. Không sửa tồn thực. Nếu có đơn legacy processing hoặc trên 449 thay đổi, app dừng migration an toàn và cần đối chiếu.
 
 ## Phạm vi miễn phí và giới hạn

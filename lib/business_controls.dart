@@ -7,6 +7,8 @@ import 'package:uuid/uuid.dart';
 import 'money_input.dart';
 import 'server_transaction.dart';
 import 'v2_api.dart';
+import 'family_names.dart';
+import 'cloud_sync.dart';
 
 class BusinessControls extends StatefulWidget {
   const BusinessControls({super.key});
@@ -17,6 +19,7 @@ class _BusinessControlsState extends State<BusinessControls>{
   final actor=FamilyApi.uid;
   late Future<Map<String,dynamic>> initialized;
   String selectedFund='all',priceSearch='';
+  String displayFund(QueryDocumentSnapshot<Map<String,dynamic>> f)=>fundName(f.id,f.data(),alias:CloudSync.instance.personAlias(f.data()['owner']));
   late DateTimeRange period=DateTimeRange(start:DateTime(DateTime.now().year,DateTime.now().month),end:DateTime.now());
   DateTime get firstDay=>DateTime(period.start.year,period.start.month,period.start.day);
   DateTime get nextDay=>DateTime(period.end.year,period.end.month,period.end.day+1);
@@ -61,8 +64,8 @@ class _BusinessControlsState extends State<BusinessControls>{
     bool busy=false;String? error=pending==null?null:'Có giao dịch chưa rõ kết quả. Hãy xác nhận lại cùng mã.';
     await showDialog<void>(context:context,barrierDismissible:false,builder:(ctx)=>StatefulBuilder(builder:(ctx,refresh)=>PopScope(canPop:!busy,child:AlertDialog(title:const Text('Ghi sổ quỹ'),content:SingleChildScrollView(child:Column(mainAxisSize:MainAxisSize.min,crossAxisAlignment:CrossAxisAlignment.stretch,children:[
       DropdownButton<String>(value:kind,isExpanded:true,items:const [DropdownMenuItem(value:'transfer',child:Text('Chuyển quỹ nội bộ')),DropdownMenuItem(value:'in',child:Text('Bổ sung vốn / số dư đầu kỳ')),DropdownMenuItem(value:'out',child:Text('Rút vốn / điều chỉnh'))],onChanged:busy?null:(v)=>refresh(()=>kind=v!)),
-      if(kind!='in') ...[const Text('Quỹ chuyển / chi'),DropdownButton<String>(isExpanded:true,value:from,items:[for(final f in own)DropdownMenuItem(value:f.id,child:Text('${f.data()['name']}',overflow:TextOverflow.ellipsis))],onChanged:busy?null:(v)=>refresh(()=>from=v!))],
-      if(kind!='out') ...[const Text('Quỹ nhận'),DropdownButton<String>(isExpanded:true,value:to,items:[for(final f in funds)DropdownMenuItem(value:f.id,child:Text('${f.data()['name']}',overflow:TextOverflow.ellipsis))],onChanged:busy?null:(v)=>refresh(()=>to=v!))],
+      if(kind!='in') ...[const Text('Quỹ chuyển / chi'),DropdownButton<String>(isExpanded:true,value:from,items:[for(final f in own)DropdownMenuItem(value:f.id,child:Text(displayFund(f),overflow:TextOverflow.ellipsis))],onChanged:busy?null:(v)=>refresh(()=>from=v!))],
+      if(kind!='out') ...[const Text('Quỹ nhận'),DropdownButton<String>(isExpanded:true,value:to,items:[for(final f in funds)DropdownMenuItem(value:f.id,child:Text(displayFund(f),overflow:TextOverflow.ellipsis))],onChanged:busy?null:(v)=>refresh(()=>to=v!))],
       const Text('Số tiền (đ)'),TextField(controller:amount,enabled:!busy,keyboardType:TextInputType.number,inputFormatters:const [MoneyInput()]),
       const Text('Lý do'),TextField(controller:note,enabled:!busy,maxLength:300),
       const Text('Không ghi lại khoản đã tự động liên kết chứng từ. Chuyển quỹ không làm tăng doanh thu.'),
@@ -95,16 +98,17 @@ class _BusinessControlsState extends State<BusinessControls>{
     FutureBuilder(future:initialized,builder:(context,s)=>s.hasError?ListTile(title:Text('Chưa kết nối được sổ quỹ. Kiểm tra mạng; nếu vẫn lỗi, quản trị viên cần cập nhật Firestore Rules bản miễn phí.'),trailing:IconButton(onPressed:()=>setState(()=>initialized=FamilyServer.call('initCashFunds',{'householdId':root.id,'actor':actor})),icon:const Icon(Icons.refresh))):s.connectionState==ConnectionState.waiting?const LinearProgressIndicator():const SizedBox.shrink()),
     StreamBuilder<QuerySnapshot<Map<String,dynamic>>>(stream:root.collection('cashFunds').snapshots(),builder:(context,s){
       if(s.hasError)return const Text('Chưa tải được dữ liệu. Kiểm tra mạng và quyền đồng bộ.');if(!s.hasData)return const CircularProgressIndicator();
-      final funds=s.data!.docs; final names={for(final f in funds)f.id:'${f.data()['name']}'};
+      final funds=s.data!.docs.toList()..sort((a,b)=>displayFund(a).compareTo(displayFund(b))); final names={for(final f in funds)f.id:displayFund(f)};
       final own=funds.where((f)=>f.data()['owner']==actor);
+      final actors={for(final f in funds)if(f.data()['owner']!=null)f.data()['owner']:displayFund(f).replaceFirst('Quỹ ','')};
       return Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
         Card(child:ListTile(title:const Text('Tổng số dư các quỹ'),trailing:Text(money(funds.fold<int>(0,(n,f)=>n+number(f.data()['balance'])))))),
-        for(final f in funds)Card(child:ListTile(title:Text('${f.data()['name']}'),subtitle:Text(f.id.startsWith('person_')?'Quỹ tự động':'Quỹ thủ công từ bản cũ'),trailing:Text(money(number(f.data()['balance']))))),
+        for(final f in funds)Card(child:ListTile(title:Text(displayFund(f)),subtitle:Text(f.id.startsWith('person_')?'Quỹ tự động':'Quỹ thủ công từ bản cũ'),trailing:Text(money(number(f.data()['balance']))))),
         FilledButton(onPressed:own.isEmpty?null:()=>entry(funds),child:const Text('Chuyển quỹ / điều chỉnh số dư')),
         const Divider(),const Text('Nhật ký quỹ theo kỳ',style:TextStyle(fontWeight:FontWeight.bold)),
         DropdownButton<String>(isExpanded:true,value:names.containsKey(selectedFund)?selectedFund:'all',items:[
           const DropdownMenuItem(value:'all',child:Text('Tất cả quỹ')),
-          for(final f in funds)DropdownMenuItem(value:f.id,child:Text('${f.data()['name']}',overflow:TextOverflow.ellipsis))
+          for(final f in funds)DropdownMenuItem(value:f.id,child:Text(displayFund(f),overflow:TextOverflow.ellipsis))
         ],onChanged:(v)=>setState(()=>selectedFund=v??'all')),
         StreamBuilder<QuerySnapshot<Map<String,dynamic>>>(stream:history('cashJournal').snapshots(),builder:(context,j){
           if(j.hasError)return const Text('Chưa tải được nhật ký. Kiểm tra mạng và quyền đồng bộ.');if(!j.hasData)return const LinearProgressIndicator();
@@ -118,7 +122,7 @@ class _BusinessControlsState extends State<BusinessControls>{
             Card(child:ListTile(title:const Text('Phát sinh trong kỳ'),subtitle:Text('Thu vào: ${money(incoming)}\nChi ra: ${money(outgoing)}\nSố giao dịch: ${entries.length}'))),
             if(entries.isEmpty)const Text('Không có giao dịch trong kỳ.'),
             for(final d in entries)ListTile(title:Text(label('${d.data()['kind']}')),
-              subtitle:Text('${when(d.data()['at'])} · ${d.data()['actor']==actor?'Bạn':'Thành viên khác'}\n${names[d.data()['from']]??''} ${d.data()['kind']=='transfer'?'→':''} ${names[d.data()['to']]??''}\n${d.data()['source']??d.data()['note']??''}'),
+              subtitle:Text('${when(d.data()['at'])} · ${CloudSync.instance.personAlias(d.data()['actor'])??actors[d.data()['actor']]??CloudSync.instance.personName(d.data()['actor'])}\n${names[d.data()['from']]??''} ${d.data()['kind']=='transfer'?'→':''} ${names[d.data()['to']]??''}\n${d.data()['source']??d.data()['note']??''}'),
               trailing:Text(money(number(d.data()['amount']))))
           ]);
         }),
@@ -130,7 +134,7 @@ class _BusinessControlsState extends State<BusinessControls>{
       if(s.hasError)const Text('Chưa tải được dữ liệu. Kiểm tra mạng và quyền đồng bộ.'),for(final d in (s.data?.docs??[]).where((d)=>priceSearch.isEmpty||'${d.data()['productName']} ${d.data()['productId']}'.toLowerCase().contains(priceSearch)))Builder(builder:(context){
         final r=d.data(),before=Map<String,dynamic>.from(d.data()['before'] as Map? ?? {}),after=Map<String,dynamic>.from(d.data()['after'] as Map? ?? {});
         String val(String k,dynamic v)=>v==null?'—':k=='retailThresholdMilli'&&v is num?'${v/1000}':v is num?money(v):'$v';
-        return Card(child:ListTile(title:Text('${r['productName']??r['productId']}'),subtitle:Text('${when(r['at'])} · ${r['actor']==actor?'Bạn':'Thành viên khác'}\n${r['source']??'Bản cũ'}\n${after.keys.map((k)=>'${label(k)}: ${val(k,before[k])} → ${val(k,after[k])}').join('\n')}')));
+        return Card(child:ListTile(title:Text('${r['productName']??r['productId']}'),subtitle:Text('${when(r['at'])} · ${CloudSync.instance.personName(r['actor'])}\n${r['source']??'Bản cũ'}\n${after.keys.map((k)=>'${label(k)}: ${val(k,before[k])} → ${val(k,after[k])}').join('\n')}')));
       })])),
   ]));
 }

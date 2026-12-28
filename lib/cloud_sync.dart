@@ -8,6 +8,7 @@ import 'firebase_options.dart';
 import 'v2_api.dart';
 import 'server_transaction.dart';
 import 'models.dart';
+import 'family_names.dart';
 import 'store.dart';
 
 class CloudSync {
@@ -21,6 +22,20 @@ class CloudSync {
   User? _authUser;
   StreamSubscription<User?>? _authSubscription;
   User? get currentUser => _authUser;
+  Set<String> _memberIds = {};
+  String? personAlias(dynamic identity) {
+    final uid = identity?.toString() ?? '';
+    return knownFamilyName([uid, if(uid == _authUser?.uid) _authUser?.email])
+        ?? householdAlias(uid, _memberIds);
+  }
+  String personName(dynamic identity) => personAlias(identity) ??
+      (identity == null || identity == '' ? '—' : identity == _authUser?.uid ? 'Bạn' : 'Thành viên khác');
+  String get partnerName {
+    final others = _memberIds.where((id) => id != _authUser?.uid).toList();
+    if (others.length == 1) return personName(others.single);
+    final me = personAlias(_authUser?.uid);
+    return me == 'Tuấn' ? 'Uyên' : me == 'Uyên' ? 'Tuấn' : 'Người còn lại';
+  }
   StreamSubscription<QuerySnapshot<Map<String, dynamic>>>? _subscription;
   final List<StreamSubscription<QuerySnapshot<Map<String, dynamic>>>>
       _cacheSubscriptions = [];
@@ -35,6 +50,7 @@ class CloudSync {
     _authSubscription ??= FirebaseAuth.instance.authStateChanges().listen((user) {
       if (_authUser?.uid != user?.uid) {
         householdId = null;
+        _memberIds = {};
         _authUser = user;
         sessionRevision.value++;
       } else {
@@ -111,7 +127,7 @@ class CloudSync {
       if (user == null) {
         throw StateError('Firebase xác thực thành công nhưng không trả về tài khoản người dùng.');
       }
-      if (_authUser?.uid != user.uid) householdId = null;
+      if (_authUser?.uid != user.uid) {householdId = null; _memberIds = {};}
       _authUser = user;
       await _attachMember(user.uid);
     } on FirebaseAuthException catch (e) {
@@ -136,6 +152,14 @@ class CloudSync {
       throw StateError('Tài khoản chưa được cấp quyền tham gia hộ gia đình.');
     }
     householdId = hid;
+    try {
+      final members = await FirebaseFirestore.instance.collection('members')
+          .where('householdId', isEqualTo: hid).get().timeout(const Duration(seconds: 5));
+      if (_authUser?.uid == uid && householdId == hid) {
+        _memberIds = members.docs.map((d) => d.id).toSet();
+      }
+    } catch (_) { /* Alias lookup must not block login or offline reading. */ }
+    if (_authUser?.uid != uid || householdId != hid) throw StateError('Phiên đăng nhập đã thay đổi.');
     await Store.instance.saveSyncContext(uid, hid);
     await _subscription?.cancel();
     _subscription = FirebaseFirestore.instance
@@ -472,6 +496,7 @@ class CloudSync {
     final uid = _authUser?.uid;
     if (uid != null) await Store.instance.clearSyncContext(uid);
     householdId = null;
+    _memberIds = {};
     if (ready) await FirebaseAuth.instance.signOut();
     _authUser = null;
     await _authSubscription?.cancel();

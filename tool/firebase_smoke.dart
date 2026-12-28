@@ -3,7 +3,9 @@ import 'dart:js_interop';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart';
-import 'package:flutter/widgets.dart';
+import 'package:flutter/material.dart';
+import 'package:seafood_family_app/growth_dashboard.dart';
+import 'package:seafood_family_app/business_analytics.dart';
 import 'package:seafood_family_app/cloud_sync.dart';
 import 'package:seafood_family_app/database_factory.dart';
 import 'package:seafood_family_app/store.dart';
@@ -211,6 +213,24 @@ Future<void> main() async {
       await FirebaseFirestore.instance.collection('households').doc('other_household').collection('stock').doc('p1').get(const GetOptions(source: Source.server));
     } on FirebaseException catch (e) { denied = e.code == 'permission-denied'; }
     check(denied, 'Unrelated household access denied');
+    final sourceDocs=(await FamilyApi.collection('documents').get()).docs.map((d)=>d.data()).toList();
+    final productDocs=(await FamilyApi.collection('products').get()).docs;
+    final journal=(await FamilyApi.collection('cashJournal').get()).docs.map((d)=>d.data()).toList();
+    final fundDocs=(await FamilyApi.collection('cashFunds').get()).docs.map((d)=>d.data()).toList();
+    final stockDocs=(await FamilyApi.collection('stock').get()).docs.map((d)=>d.data()).toList();
+    final debtDocs=(await FamilyApi.collection('balances').get()).docs;
+    DateTime? stamp(dynamic v)=>v is Timestamp?v.toDate().toLocal():null;
+    final period=ReportRange(DateTime(2000),DateTime(2100));
+    final performance=businessReport(sourceDocs,period,stamp,catalog:{for(final d in productDocs)d.id:d.data()});
+    check(performance.total.orders>=2&&performance.total.customerIds.isNotEmpty,'Dashboard delivered orders and unique customers');
+    check(performance.ranked(ProductRank.quantity,unit:'kg').isNotEmpty,'Dashboard quantity ranking uses base unit');
+    final cash=cashReport(journal,period,stamp,(v)=>v==firstUid?'Tuấn':v==secondUid?'Uyên':null);
+    check(cash.total.net==ownBefore+partnerBefore,'Dashboard cash excludes manual topup and transfer');
+    check(cash.byPerson.values.fold<int>(0,(n,p)=>n+p.net)==cash.total.net,'Dashboard actor totals reconcile to cash');
+    final capital=CapitalSnapshot.fromRows(fundDocs,stockDocs,{for(final d in debtDocs)d.id:d.data()});
+    check(capital.cash==ownBefore+partnerBefore+1000000,'Capital snapshot includes manual topup but transfer nets to zero');
+    check(capital.inventory==(await stock.get()).data()?['valueVnd'],'Capital snapshot uses stock cost');
+    runApp(const MaterialApp(home:GrowthDashboard()));
     report('PASS'.toJS);
   } catch (error, stack) { report('FAIL: $error\n$stack'.toJS); }
 }

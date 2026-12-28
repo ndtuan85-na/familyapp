@@ -96,8 +96,9 @@ class _FamilyAccountDialogState extends State<_FamilyAccountDialog> {
             if (signedIn) ...[
               const Icon(Icons.account_circle_outlined, size: 46, color: Color(0xff076f62)),
               const SizedBox(height: 12),
-              Text(user!.email ?? user!.uid, textAlign: TextAlign.center, style: const TextStyle(fontWeight: FontWeight.w700)),
+              Text(sync.personName(user!.uid), textAlign: TextAlign.center, style: const TextStyle(fontWeight: FontWeight.w700)),
               const SizedBox(height: 8),
+              if(user.email!=null)Text(user.email!,textAlign:TextAlign.center,style:const TextStyle(fontSize:12)),
               Text('Hộ gia đình: ${sync.householdId}', textAlign: TextAlign.center),
               const SizedBox(height: 10),
               const Text('Hai thành viên dùng tài khoản riêng nhưng cùng mã hộ gia đình. Dữ liệu được đồng bộ khi có mạng.'),

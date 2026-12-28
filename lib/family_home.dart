@@ -429,7 +429,7 @@ class _OverviewDataState extends State<_OverviewData> {
       ]);
     }),
     Card(child:ListTile(leading:const Icon(Icons.account_balance_wallet),title:const Text('Sổ quỹ và lịch sử giá'),onTap:()=>Navigator.push(context,MaterialPageRoute(builder:(_)=>const BusinessControls())))),
-    Card(child:ListTile(leading:const Icon(Icons.insights),title:const Text('Phân tích kinh doanh'),trailing:const Icon(Icons.chevron_right),onTap:()=>Navigator.push(context,MaterialPageRoute(builder:(_)=>const GrowthDashboard())))),
+    Card(child:ListTile(leading:const Icon(Icons.insights),title:const Text('Phân tích kinh doanh'),subtitle:const Text('Tăng trưởng · thu chi · mặt hàng · vốn và công nợ'),trailing:const Icon(Icons.chevron_right),onTap:()=>Navigator.push(context,MaterialPageRoute(builder:(_)=>const GrowthDashboard())))),
     const SizedBox(height:8),
     StreamBuilder<_Snapshot>(stream: documents, builder: (_, snap) {
       if (snap.hasError) return _streamError();

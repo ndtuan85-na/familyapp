@@ -26,7 +26,7 @@ const server = http.createServer((req,res)=>{
   let browser;
   try {
     browser = await browserType.launch({headless:true,...(process.env.SMOKE_CHROMIUM_PATH?{executablePath:process.env.SMOKE_CHROMIUM_PATH}:{})});
-    const page = await browser.newPage();
+    const page = await browser.newPage(process.env.SMOKE_DASHBOARD_SCREENSHOT?{viewport:{width:390,height:844}}:{});
     // Optional offline CDN fixtures for restricted test networks; only the
     // exact SDK assets and local CanvasKit are served, never a backend.
     if(process.env.SMOKE_OFFLINE_CDN){
@@ -43,6 +43,10 @@ const server = http.createServer((req,res)=>{
         return route.abort();
       });
     }
+    // Optional local font for visual smoke only, not part of production app.
+    if(process.env.SMOKE_LOCAL_FONT) await page.route('https://fonts.gstatic.com/**',route=>route.fulfill({
+      path:process.env.SMOKE_LOCAL_FONT,contentType:'font/ttf',headers:{'Access-Control-Allow-Origin':'*'}
+    }));
     const origin = 'http://127.0.0.1:'+server.address().port;
     await page.addInitScript(()=>{window.familyappSmokeReport = message => {window.__smokeResult = message;};});
     page.on('pageerror', error=>console.error('Browser error:',error.message));
@@ -55,6 +59,18 @@ const server = http.createServer((req,res)=>{
       const result = await page.evaluate(()=>window.__smokeResult);
       if(result !== 'PASS') throw Error(phase+': '+result);
       console.log('Browser smoke '+phase+': PASS');
+      if(phase==='firebase' && process.env.SMOKE_DASHBOARD_SCREENSHOT){
+        await page.waitForTimeout(1800);
+        await page.mouse.move(200,650);await page.mouse.wheel(0,440);
+        await page.waitForTimeout(400);
+        await page.screenshot({path:process.env.SMOKE_DASHBOARD_SCREENSHOT});
+        if(process.env.SMOKE_ANALYTICS_SCREENSHOTS){
+          for(let i=1;i<=7;i++){
+            await page.mouse.wheel(0,620);await page.waitForTimeout(300);
+            await page.screenshot({path:process.env.SMOKE_DASHBOARD_SCREENSHOT.replace(/\.png$/, '-'+i+'.png')});
+          }
+        }
+      }
     }
   } finally {
     try { if(browser) await browser.close(); } finally {server.close();}

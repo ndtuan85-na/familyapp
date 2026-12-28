@@ -62,15 +62,15 @@ String debtCsvCell(String value){
   if(RegExp(r'^[=+\-@]').hasMatch(t)||RegExp(r'^[\t\r\n]').hasMatch(value))value="'$value";
   return '"${value.replaceAll('"','""')}"';
 }
-String debtStatementCsv(String name, String phone,DebtStatement statement,int current,String period,bool cached,String Function(DateTime?) date){
+String debtStatementCsv(String name, String phone,DebtStatement statement,int current,String period,bool cached,String Function(DateTime?) date,{String Function(dynamic)? actorLabel}){
   final output=StringBuffer('\uFEFF');
   void row(List<Object> values)=>output.writeln(values.map((x)=>x is num?'$x':debtCsvCell('$x')).join(','));
   row(['Đối tác',name]);row(['Điện thoại',phone.isEmpty?'':"'$phone"]);row(['Kỳ theo ngày ghi sổ',period]);
   row(['Nguồn',cached?'Dữ liệu đệm':'Máy chủ']);row(['Nợ đầu kỳ',statement.opening]);
   row(['Phát sinh tiền hàng',statement.increase]);row(['Đã thanh toán',statement.paid]);row(['Giảm nợ do trả hàng',statement.returnReduction]);row(['Nợ cuối kỳ tính theo sổ',statement.closing]);row(['Công nợ hiện tại',current]);
   row(['Chênh lệch đối chiếu toàn bộ',current-statement.ledgerTotal]);row(['Giao dịch thiếu ngày',statement.undated]);
-  row(['Ngày ghi sổ','Giao dịch','Mã phiếu','Phát sinh','Giảm nợ','Dòng tiền thu/trả','Nợ lũy kế','Ghi chú','Người ghi (UID)']);
+  row(['Ngày ghi sổ','Giao dịch','Mã phiếu','Phát sinh','Giảm nợ','Dòng tiền thu/trả','Nợ lũy kế','Ghi chú','Người ghi']);
   var running=statement.opening;
-  for(final e in statement.events){running+=e.delta;row([date(e.date),e.label,e.reference,e.increase,e.reduction,e.cash,running,'${e.data['note']??e.data['reason']??''}','${e.data['createdBy']??''}']);}
+  for(final e in statement.events){running+=e.delta;row([date(e.date),e.label,e.reference,e.increase,e.reduction,e.cash,running,'${e.data['note']??e.data['reason']??''}',actorLabel?.call(e.data['createdBy'])??'${e.data['createdBy']??''}']);}
   return output.toString().replaceAll('\n','\r\n');
 }

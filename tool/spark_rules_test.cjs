@@ -38,6 +38,16 @@ async function main(){
    t.set(fund(a,b),{owner:b.uid,name:'B',balance:0,updatedAt:stamp()});
  });ok('First migration and initial funds atomic');
  assert.equal((await getDoc(fund(b,a))).data().balance,200000);ok('Second member can read first member fund');
+ await runTransaction(a.fs,async t=>{
+   const m=await t.get(mark(a)),fa=await t.get(fund(a,a)),fb=await t.get(fund(a,b));
+   assert.equal(fa.data().balance,200000);assert.equal(fb.data().balance,0);
+   t.update(mark(a),{version:m.data().version+1,actor:a.uid,at:stamp()});
+   t.update(fund(a,a),{name:'Quỹ Tuấn'});t.update(fund(a,b),{name:'Quỹ Uyên'});
+ });
+ assert.equal((await getDoc(fund(b,a))).data().name,'Quỹ Tuấn');
+ assert.equal((await getDoc(fund(b,b))).data().name,'Quỹ Uyên');
+ assert.equal((await getDoc(fund(b,a))).data().balance,200000);
+ assert.equal((await getDoc(fund(b,b))).data().balance,0);ok('Rename both funds preserves money and syncs to partner');
  const transfer=(x,id,n)=>runTransaction(x.fs,async t=>{
   const m=await t.get(mark(x)),j=await t.get(ref(x,'cashJournal',id));
   if(j.exists())return;

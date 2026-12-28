@@ -876,7 +876,9 @@ class _BookkeepingState extends State<BookkeepingScreen> {
           const SizedBox(height: 6),
           const Text('Thanh toán', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800)),
           const SizedBox(height: 8),
-          if (widget.editOrderId!=null) const Padding(padding:EdgeInsets.only(bottom:6), child:Text('Chênh lệch tiền đã thu khi sửa đơn được ghi vào quỹ tài khoản đang thao tác. Chỉ sửa khi đã thực thu hoặc hoàn tiền tương ứng.')),
+          if (widget.editOrderId!=null) Padding(padding:const EdgeInsets.only(bottom:6), child:Text('Chênh lệch thanh toán khi sửa phiếu được ghi vào quỹ ${CloudSync.instance.personName(CloudSync.instance.currentUser?.uid)}. Chỉ sửa khi đã thực thu, chi hoặc hoàn tiền tương ứng.')),
+          Text('Quỹ ${CloudSync.instance.personName(CloudSync.instance.currentUser?.uid)} · ${kind=='sale'?'Người thu':'Người chi'}'),
+          const SizedBox(height:6),
           FieldCaption(label: kind == 'sale' ? 'Khách đã trả (đ)' : 'Đã trả nhà cung cấp (đ)', child: TextField(
               controller: paid,
               keyboardType: TextInputType.number, inputFormatters: const [MoneyInput()],

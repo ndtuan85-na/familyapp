@@ -198,7 +198,7 @@ class _OrderManagementScreenState extends State<OrderManagementScreen> {
           children: [
             Text('Ngày lập: ${dateText(created)}'),
             if (row['createdBy'] is String)
-              Text(row['createdBy'] == CloudSync.instance.currentUser?.uid ? 'Người lập: Bạn' : 'Người lập: Thành viên khác'),
+              Text('Người lập: ${CloudSync.instance.personName(row['createdBy'])}'),
             if (rowStatus == 'confirmed') const Text('Đã nhập kho'),
             if (rowStatus == 'pending') const Text('Phiếu cũ chưa ghi sổ'),
             if ((row['revision'] as num? ?? 0)>0) Text('Đã sửa ${row['revision']} lần'),

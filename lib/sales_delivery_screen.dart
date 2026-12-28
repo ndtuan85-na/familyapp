@@ -98,7 +98,7 @@ class _SalesDeliveryScreenState extends State<SalesDeliveryScreen> {
     final op = localActions[id];
     return op == null ? '' : op.type == 'confirmOrder' ? 'Xác nhận chờ đồng bộ' : 'Hủy chờ đồng bộ';
   }
-  String _actor(String uid) => uid.isEmpty ? '—' : uid == owner ? 'Bạn' : 'Thành viên khác';
+  String _actor(String uid) => sync.personName(uid);
   void _message(String value) { if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(value))); }
   void _setFilter(SaleFilter value) => setState(() { filter = value; selected.clear(); });
   void _setRange(DateTimeRange? value) => setState(() { range = value; selected.clear(); });
@@ -143,8 +143,9 @@ class _SalesDeliveryScreenState extends State<SalesDeliveryScreen> {
         const Text('Số tiền thực nhận'),TextField(controller:controller,keyboardType:TextInputType.number,inputFormatters:const [MoneyInput()],onChanged:(_)=>refresh((){})),
         Wrap(spacing:8,children:[TextButton(onPressed:()=>refresh(()=>controller.text='0'),child:const Text('Chưa thu')),TextButton(onPressed:()=>refresh(()=>controller.text=moneyText(due)),child:const Text('Thu đủ'))]),
         if(paid>0)...[const Text('Hình thức'),DropdownButton<String>(isExpanded:true,value:method,items:const [DropdownMenuItem(value:'cash',child:Text('Tiền mặt')),DropdownMenuItem(value:'bank',child:Text('Chuyển khoản'))],onChanged:(v)=>refresh((){method=v!;fund='self';})),
-        if(method=='bank') DropdownButton<String>(isExpanded:true,value:fund,items:const [DropdownMenuItem(value:'self',child:Text('Tài khoản của tôi')),DropdownMenuItem(value:'other',child:Text('Tài khoản người còn lại'))],onChanged:(v)=>refresh(()=>fund=v!)),
-        Text('Người thu: ${sync.currentUser?.email ?? owner}'),],
+        if(method=='bank') DropdownButton<String>(isExpanded:true,value:fund,items:[DropdownMenuItem(value:'self',child:Text('Tài khoản ${sync.personName(owner)}')),DropdownMenuItem(value:'other',child:Text('Tài khoản ${sync.partnerName}'))],onChanged:(v)=>refresh(()=>fund=v!)),
+        Text('Người thu: ${sync.personName(owner)}'),
+        Text('Tiền vào quỹ: ${fund=='other'?sync.partnerName:sync.personName(owner)}'),],
         Text('Còn nợ: ${_vnd(due-paid)}'),if(paid>due)const Text('Không được thu vượt số còn nợ.')
       ])),actions:[TextButton(onPressed:()=>Navigator.pop(ctx),child:const Text('Hủy')),FilledButton(onPressed:paid>due?null:()=>Navigator.pop(ctx,(paid:paid,method:method,fund:fund)),child:const Text('Xác nhận'))]);
     }));
@@ -356,6 +357,7 @@ class _SalesDeliveryScreenState extends State<SalesDeliveryScreen> {
               Text('Người lập: ${_actor(row.creator)} · ${_date(row.created)}'),
               if(row.data['editedBy'] is String) Text('Sửa lần cuối: ${_actor(row.data['editedBy'] as String)} · ${_date(_timestamp(row.data['editedAt']))}'),
               if(row.delivered) Text('Xác nhận: ${_actor(row.confirmer)} · ${_date(row.confirmed)}'),
+              if(row.delivered && (row.data['deliveryPaidVnd'] as num? ?? 0)>0) Text('Người thu khi giao: ${_actor(row.confirmer)} · Quỹ nhận: ${row.data['deliveryFund']=='other'?(sync.personAlias(row.confirmer)=='Tuấn'?'Uyên':sync.personAlias(row.confirmer)=='Uyên'?'Tuấn':'Người còn lại'):_actor(row.confirmer)}'),
               Text('Đã thu khi lập: ${_vnd(row.paid)}'),
               Text('Còn phải thu khi lập: ${_vnd(row.unpaidAtOrder)} (không phải công nợ hiện tại)'),
               const Divider(),
