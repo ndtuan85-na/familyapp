@@ -48,7 +48,8 @@ class FamilyApi {
         'baseMilli': base,
         'unit': unit,
         'unitPrice': price,
-        'total': orderLineTotal(q, price)
+        'total': orderLineTotal(q, price),
+        if(line['priceTier']!=null) 'priceTier':line['priceTier']=='wholesale'?'wholesale':'retail'
       };
       if (line['salePriceVnd'] != null) {
         normalized['salePriceVnd'] =
@@ -71,6 +72,29 @@ class FamilyApi {
       throw StateError('Chưa cấu hình đơn vị quy đổi: $unit');
     if (unit == p['baseUnit'] && factor != 1000)
       throw StateError('Hệ số của đơn vị chuẩn phải là 1.');
+  }
+
+  // Reservation map is stored on the same stock document as physical stock.
+  static int wholesalePrice(Map<String,dynamic> p) {
+    final retail=(p['retailVnd'] as num?)?.round()??0;
+    final wholesale=(p['wholesaleVnd'] as num?)?.round()??0;
+    return p['wholesaleConfigured']==true || wholesale>0 ? wholesale : retail;
+  }
+  static Map<String,dynamic> _holds(Map<String,dynamic> stock) => Map<String,dynamic>.from(stock['holds'] as Map? ?? {});
+  static int availableStock(Map<String,dynamic> stock, {String? excluding}) =>
+      _int(stock['qtyMilli']??0,'Tồn kho') - _holds(stock).entries.where((e)=>e.key!=excluding).fold<int>(0,(n,e)=>n+_int(e.value,'Giữ hàng'));
+  static Future<void> _reserve(Transaction tx, DocumentReference<Map<String,dynamic>> Function(String) ref, String id, Map<String,int> demand, Iterable<String> oldIds) async {
+    final updates=<String,Map<String,dynamic>>{};
+    for(final pid in {...demand.keys,...oldIds}) {
+      final data=(await tx.get(ref(pid))).data()??{};
+      final requested=demand[pid]??0;
+      final available=availableStock(data,excluding:id);
+      if(requested>0 && requested>available) throw SaleStockLimit(pid,requested,available<0?0:available,'');
+      final holds=_holds(data);
+      if(requested==0) {holds.remove(id);} else {holds[id]=requested;}
+      updates[pid]=holds;
+    }
+    for(final e in updates.entries) {tx.set(ref(e.key),{'holds':e.value},SetOptions(mergeFields:['holds']));}
   }
 
   static Future<Map<String, dynamic>> post(
@@ -101,6 +125,10 @@ class FamilyApi {
         throw StateError('Mã phiếu đã được sử dụng.');
       }
       return {'id': id, 'status': saved.data()?['status']};
+    }
+    if(kind=='sale') {
+      final pending=await db.collection('households').doc(hid).collection('orders').where('status',isEqualTo:'pending').get(const GetOptions(source:Source.server));
+      if(pending.docs.any((d)=>d.data()['kind']=='sale'&&d.data()['reservationVersion']!=1)) throw StateError('Cần giao hoặc hủy các đơn chờ từ phiên bản cũ trước khi tạo đơn mới.');
     }
     final immediatePurchase = kind == 'purchase' && payload['receiptMode'] == 'immediate';
     final partyKind = kind == 'purchase' ? 'suppliers' : 'customers';
@@ -168,15 +196,7 @@ class FamilyApi {
         _validateProductLine(line, products[productId]!);
       }
       if (kind == 'sale') {
-        final demand = saleDemandByProduct(lines);
-        final available = <String,int>{};
-        for(final pid in demand.keys) {
-          final snap=await tx.get(scopedDoc('stock',pid));
-          available[pid]=_int(snap.data()?['qtyMilli']??0,'Tồn kho');
-        }
-        requireSaleStock(demand,available,
-            name:(id)=>'${products[id]!['name']??id}',
-            unit:(id)=>'${products[id]!['baseUnit']??''}');
+        await _reserve(tx,(pid)=>scopedDoc('stock',pid),id,saleDemandByProduct(lines),[]);
       }
       checkSession();
       if (!partySnap.exists) {
@@ -204,7 +224,7 @@ class FamilyApi {
         },
         'lines': cooked, 'surchargeVnd': surcharge, 'paidVnd': paid, 'feeVnd': fee, 'discountVnd': discount,
         'grossVnd': gross, 'scheduledAt': Timestamp.fromDate(at.toUtc()),
-        'status': 'pending', 'reminderSent': false, 'overdueSent': false,
+        'status': 'pending', if(kind=='sale') 'reservationVersion':1, 'reminderSent': false, 'overdueSent': false,
         'createdBy': actor, 'createdAt': FieldValue.serverTimestamp()
       };
       if (immediatePurchase) {
@@ -230,6 +250,7 @@ class FamilyApi {
           final nextVersion = orderGross([_int(old['version'] ?? 0, 'Phiên bản tồn'), delta['count']!]);
           versions[pid] = nextVersion;
           tx.set(scopedDoc('stock', pid), {
+            'holds':_holds(old),
             'qtyMilli': orderGross([_int(old['qtyMilli'] ?? 0, 'Tồn kho'), delta['qty']!]),
             'valueVnd': orderGross([_int(old['valueVnd'] ?? 0, 'Giá trị tồn'), delta['value']!]),
             'version': nextVersion,
@@ -405,7 +426,8 @@ class FamilyApi {
         final value=orderGross([currentValue-old['value']!,next['value']!]);
         _int(quantity,'Tồn kho sau sửa'); _int(value,'Giá trị tồn sau sửa');
         versions[pid]=orderGross([_int(x['version'],'Phiên bản tồn'),1]);
-        nextStock[pid]={'qtyMilli':quantity,'valueVnd':value,'version':versions[pid],
+        if(quantity < currentQty-availableStock(x)) throw StateError('Không đủ tồn kê sau sửa phiếu nhập.');
+        nextStock[pid]={'holds':_holds(x),'qtyMilli':quantity,'valueVnd':value,'version':versions[pid],
           'updatedAt':FieldValue.serverTimestamp()};
       }
       if (CloudSync.instance.currentUser?.uid!=actor || CloudSync.instance.householdId!=hid) throw StateError('Phiên đăng nhập đã thay đổi.');
@@ -539,18 +561,19 @@ class FamilyApi {
         if(!products.containsKey(id)){
           products[id]=(await tx.get(root.collection('products').doc(id))).data()??(throw StateError('Không tìm thấy mặt hàng $id'));
           final stock=(await tx.get(root.collection('stock').doc(id))).data();
-          available[id]=_int(stock?['qtyMilli']??0,'Tồn kho');
+          available[id]=availableStock(stock??{},excluding:orderId);
         }
         _validateProductLine(l,products[id]!);
       }
       final demand=saleDemandByProduct(lines);
       requireSaleStock(demand,available,name:(id)=>'${products[id]!['name']??id}',unit:(id)=>'${products[id]!['baseUnit']??''}');
+      await _reserve(tx,(pid)=>root.collection('stock').doc(pid),orderId,demand,(order['lines'] as List).map((l)=>l['productId'] as String));
       final cooked=lines.map((l)=>{...l,'productName':products[l['productId']]!['name']}).toList();
       checkSession();
       if(party==null)tx.set(partyRef,{'name':newName,'phone':phone,'address':'','createdAt':FieldValue.serverTimestamp(),'createdBy':actor});
       tx.update(ref,{'counterpartyId':partyId,'counterpartyName':party?['name']??newName,
         'counterpartyPhone':party?['phone']??phone,'counterpartyAddress':party?['address']??'',
-        'lines':cooked,'grossVnd':gross,'surchargeVnd':surcharge,'discountVnd':discount,'paidVnd':paid,'scheduledAt':Timestamp.fromDate(at.toUtc()),
+        'lines':cooked,'reservationVersion':1,'grossVnd':gross,'surchargeVnd':surcharge,'discountVnd':discount,'paidVnd':paid,'scheduledAt':Timestamp.fromDate(at.toUtc()),
         'deliveryNote':note,'reminderSent':false,'overdueSent':false,'revision':expectedRevision+1,
         'editedBy':actor,'editedAt':FieldValue.serverTimestamp()});
       tx.set(_doc('notifications', audit.id), _notice('Đã sửa đơn bán', '${party?['name']??newName}', 'saleEdited', orderId));
@@ -614,7 +637,8 @@ class FamilyApi {
         stock[productIds[i]] = {
           'qtyMilli': s['qtyMilli'] ?? 0,
           'valueVnd': s['valueVnd'] ?? 0,
-          'version': s['version'] ?? 0
+          'version': s['version'] ?? 0,
+          'holds': _holds(s)
         };
       }
       for (final l in lines) {
@@ -629,8 +653,9 @@ class FamilyApi {
       final itemRows = <Map<String, dynamic>>[];
       if (kind == 'sale') {
         final demand=saleDemandByProduct(lines);
-        requireSaleStock(demand,{for(final e in stock.entries)e.key:e.value['qtyMilli'] as int},
+        requireSaleStock(demand,{for(final e in stock.entries)e.key:availableStock(e.value,excluding:orderId)},
           name:(id)=>'${ps[id]!['name']??id}',unit:(id)=>'${ps[id]!['baseUnit']??''}');
+        for(final s in stock.values) { (s['holds'] as Map).remove(orderId); }
         for (final l in lines) {
           final s = stock[l['productId']]!;
           final qty = s['qtyMilli'] as int,
@@ -767,6 +792,7 @@ class FamilyApi {
       if (!s.exists || s.data()?['status'] != 'pending')
         throw StateError('Chỉ hủy được phiếu đang chờ.');
       _checkSaleActionRevision(s.data()!,expectedRevision);
+      if(s.data()?['kind']=='sale') await _reserve(tx,(pid)=>scopedDoc('stock',pid),id,{},(s.data()!['lines'] as List).map((l)=>l['productId'] as String));
       checkSession();
       tx.update(ref, {
         'status': 'cancelled',
@@ -869,6 +895,7 @@ class FamilyApi {
         'category': (data['category'] ?? 'Khác').toString(),
         'units': Map<String, dynamic>.from((data['units'] as Map?) ?? const {})
       });
+      if(data['wholesaleVnd']!=null) body['wholesaleConfigured']=true;
       for (final f in ['retailVnd', 'wholesaleVnd']) {
         if (data[f] != null) body[f] = _int(data[f], f);
       }
@@ -1294,12 +1321,14 @@ class FamilyApi {
         stock[ids[i]] = {
           'qtyMilli': s['qtyMilli'] ?? 0,
           'valueVnd': s['valueVnd'] ?? 0,
-          'version': s['version'] ?? 0
+          'version': s['version'] ?? 0,
+          'holds': _holds(s)
         };
       }
       var cogs = 0;
       final itemRows = <Map<String, dynamic>>[];
       if (kind == 'sale') {
+        requireSaleStock(saleDemandByProduct(lines),{for(final e in stock.entries)e.key:availableStock(e.value)},name:(id)=>id,unit:(id)=>'');
         for (final l in lines) {
           final s = stock[l['productId']]!;
           final q = s['qtyMilli'] as int, b = l['baseMilli'] as int;
@@ -1528,6 +1557,7 @@ class FamilyApi {
         final delta = stockDeltas[stockRefs[i].id]!;
         final old = stockSnaps[i].data() ?? {};
         tx.set(stockRefs[i], {
+          'holds':_holds(old),
           'qtyMilli':
               _int(old['qtyMilli'] ?? 0, 'Tồn kho') + delta['qtyMilli']!,
           'valueVnd':
@@ -1673,13 +1703,14 @@ class FamilyApi {
         final qty = _int(old['qtyMilli'] ?? 0, 'Tồn kho');
         final value = _int(old['valueVnd'] ?? 0, 'Giá trị tồn');
         final returning = stockDeltas[ref.id]!;
-        if (qty < returning)
+        if (availableStock(old) < returning)
           throw StateError(
               'Tồn kho ${ref.id} không đủ để trả NCC; đã bán hoặc xuất bớt hàng.');
         final removedValue =
             returning == qty ? value : _portion(value, returning, qty);
         inventoryValueRemoved += removedValue;
         tx.set(ref, {
+          'holds':_holds(old),
           'qtyMilli': qty - returning,
           'valueVnd': value - removedValue,
           'version': _int(old['version'] ?? 0, 'Phiên bản tồn') + 1,

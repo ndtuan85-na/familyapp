@@ -1,3 +1,4 @@
+import 'money_input.dart';
 import 'field_caption.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/material.dart';
@@ -323,7 +324,7 @@ class _SettlementScreenState extends State<SettlementScreen>{
           if(!known||_cached(s.data!.metadata))_warning('Chưa xác minh số mới nhất; phiếu chờ sẽ được kiểm tra khi đồng bộ.'),
         ]))),
         const SizedBox(height:12),
-        FieldCaption(label: collect?'Số tiền khách trả':'Số tiền thanh toán NCC', child: TextField(controller:amount,keyboardType:TextInputType.number,enabled:!busy,onChanged:(_)=>setState((){}),decoration:InputDecoration(suffixText:'đ',errorText:amount.text.isNotEmpty&&!valid?'Số tiền không hợp lệ hoặc vượt nợ':null))),
+        FieldCaption(label: collect?'Số tiền khách trả':'Số tiền thanh toán NCC', child: TextField(controller:amount,keyboardType: TextInputType.number, inputFormatters: const [MoneyInput()],enabled:!busy,onChanged:(_)=>setState((){}),decoration:InputDecoration(suffixText:'đ',errorText:amount.text.isNotEmpty&&!valid?'Số tiền không hợp lệ hoặc vượt nợ':null))),
         Align(alignment:Alignment.centerRight,child:TextButton(onPressed:busy||due<=0?null:()=>setState(()=>amount.text='$due'),child:const Text('Thanh toán hết nợ'))),
         if(valid)_line('Còn nợ dự kiến',due-n!,bold:true),
         FieldCaption(label: 'Hình thức', child: DropdownButtonFormField<String>(value:method,decoration:const InputDecoration(),items:const [

@@ -102,7 +102,7 @@ class SaleWorkflowContract(unittest.TestCase):
         create=API.split("static Future<Map<String, dynamic>> createOrder",1)[1].split("static List<Map<String,dynamic>> _purchaseCostRows",1)[0]
         confirm=API.split("static Future<Map<String, dynamic>> confirmOrder",1)[1]
         self.assertIn("saleDemandByProduct(lines)",create)
-        self.assertLess(create.index("requireSaleStock(demand,available"),create.index("tx.set(partyRef"))
+        self.assertLess(create.index("await _reserve(tx"),create.index("tx.set(partyRef"))
         self.assertIn("requireSaleStock(demand",confirm)
         self.assertIn("saleDemandByProduct(draftRows)",CREATE)
         self.assertIn("_draftError() != null ? null : save",CREATE)

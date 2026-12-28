@@ -82,6 +82,7 @@ Future<void> main() async {
     final pendingSale = (await orders.doc('sale_smoke_001').get(const GetOptions(source: Source.server))).data()!;
     check(pendingSale['status']=='pending' && pendingSale['counterpartyPhone']=='0000000000' && pendingSale['deliveryNote']=='Test-only delivery', 'Pending sale contact snapshot and note');
     check((await stock.get()).data()?['qtyMilli']==5000, 'Pending sale must not change stock');
+    check(FamilyApi.availableStock((await stock.get()).data()!)<5000,'Pending sale reserves stock');
     check(!(await docs.doc('sale_smoke_001_posted').get()).exists, 'Save alone does not create a posted sale');
     final beforeDeliveryBalance = await balance.doc('customer_c1').get();
     check(!beforeDeliveryBalance.exists || beforeDeliveryBalance.data()?['balanceVnd']==0, 'Save alone does not add customer debt');

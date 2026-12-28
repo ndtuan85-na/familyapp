@@ -229,7 +229,7 @@ class _FamilyHomeScreenState extends State<FamilyHomeScreen> with WidgetsBinding
           BrandLogo(size: 40), SizedBox(width: 8),
           Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
             Text('TÂM AN', style: TextStyle(fontSize: 19, letterSpacing: 1, fontWeight: FontWeight.w800)),
-            Text('Hải sản gia đình · v7.7.7', style: TextStyle(fontSize: 11, color: Color(0xff6b817c)), overflow: TextOverflow.ellipsis),
+            Text('Hải sản gia đình · v7.7.8', style: TextStyle(fontSize: 11, color: Color(0xff6b817c)), overflow: TextOverflow.ellipsis),
           ])),
         ]),
         actions: [
@@ -301,7 +301,7 @@ class _SettingsScreenState extends State<_SettingsScreen>{
         title:const Text('Cài FamilyApp'),content:const Text('Mở FamilyApp trong Safari → Chia sẻ → Thêm vào màn hình chính → Mở dưới dạng ứng dụng web nếu có. Hai người đăng nhập bằng tài khoản riêng, cùng hộ gia đình. Không xóa dữ liệu trang web khi còn giao dịch chờ đồng bộ.'),
         actions:[TextButton(onPressed:()=>Navigator.pop(ctx),child:const Text('Đóng'))],
       ))),
-      const Padding(padding:EdgeInsets.all(12),child:Text('FamilyApp v7.7.7',textAlign:TextAlign.center,style:TextStyle(color:Colors.grey))),
+      const Padding(padding:EdgeInsets.all(12),child:Text('FamilyApp v7.7.8',textAlign:TextAlign.center,style:TextStyle(color:Colors.grey))),
     ]));
 }
 
@@ -542,7 +542,7 @@ class _InventoryDataState extends State<_InventoryData> {
         for (final doc in rows) Card(child: ListTile(
           leading: _iconBox(Icons.set_meal_outlined),
           title: Text('${doc.data()['name'] ?? doc.id}', style: const TextStyle(fontWeight: FontWeight.w700)),
-          subtitle: Column(crossAxisAlignment:CrossAxisAlignment.start,children:[Text('Giá bán: ${_vnd(amount(doc.data()['retailVnd']))} / ${doc.data()['baseUnit'] ?? 'đv'}'), if(inv.metadata.isFromCache&&!byId.containsKey(doc.id))const StatusPill('Chưa xác minh tồn',StatusTone.neutral,Icons.cloud_off) else StatusPill('${_quantity(amount(byId[doc.id]?['qtyMilli']))} ${doc.data()['baseUnit']??'đv'}',amount(byId[doc.id]?['qtyMilli'])>0?StatusTone.success:StatusTone.attention,Icons.inventory_2_outlined)]),
+          subtitle: Column(crossAxisAlignment:CrossAxisAlignment.start,children:[Text('Lẻ: ${_vnd(amount(doc.data()['retailVnd']))} · Sỉ: ${_vnd(FamilyApi.wholesalePrice(doc.data()))}'), Text('Tồn kê: ${_quantity(FamilyApi.availableStock(byId[doc.id]??{}))} ${doc.data()['baseUnit']??"đv"}'), if(inv.metadata.isFromCache&&!byId.containsKey(doc.id))const StatusPill('Chưa xác minh tồn',StatusTone.neutral,Icons.cloud_off) else StatusPill('Tồn kho: ${_quantity(amount(byId[doc.id]?['qtyMilli']))} ${doc.data()['baseUnit']??'đv'}',amount(byId[doc.id]?['qtyMilli'])>0?StatusTone.success:StatusTone.attention,Icons.inventory_2_outlined)]),
           trailing: Icon(amount(byId[doc.id]?['qtyMilli'])>0?Icons.check_circle_outline:Icons.info_outline,color:_green),
         )),
       ]);

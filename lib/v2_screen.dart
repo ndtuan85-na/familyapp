@@ -1,3 +1,4 @@
+import 'money_input.dart';
 import 'field_caption.dart';
 import 'ledger_screen.dart';
 import 'expense_management_screen.dart';
@@ -95,7 +96,8 @@ class _BookkeepingState extends State<BookkeepingScreen> {
         l.unit.text='${raw['unit']??'kg'}';
         l.qty.text=((raw['quantityMilli'] as num)/1000).toStringAsFixed(3);
         l.factor.text=((raw['factorMilli'] as num)/1000).toStringAsFixed(3);
-        l.price.text='${raw['unitPrice']??0}';
+        l.price.text=moneyText(raw['unitPrice']??0);
+        l.wholesale=raw['priceTier']=='wholesale';
         lines.add(l);
       }
       if(lines.isEmpty)lines.add(LineDraft());
@@ -114,7 +116,7 @@ class _BookkeepingState extends State<BookkeepingScreen> {
           _stockFromCache=snapshot.metadata.isFromCache;
           // A server-confirmed empty snapshot is authoritative; never revive old stock.
           if(!snapshot.metadata.isFromCache||snapshot.docs.isNotEmpty) {
-            _liveStock={for(final d in snapshot.docs)d.id:(d.data()['qtyMilli'] as num?)?.toInt()??0};
+            _liveStock={for(final d in snapshot.docs)d.id:FamilyApi.availableStock(d.data(),excluding:widget.editOrderId)};
           }
         });
       },onError:(_){if(mounted)setState(()=>_stockFromCache=true);});
@@ -165,7 +167,7 @@ class _BookkeepingState extends State<BookkeepingScreen> {
         _cachedSuppliers = results[2].map(_MasterRecord.fromMap).toList();
         _cachedStock = {
           for (final row in results[3])
-            '${row['id']}': (row['qtyMilli'] as num?)?.toInt() ?? 0
+            '${row['id']}': FamilyApi.availableStock(row,excluding:widget.editOrderId)
         };
         if (!_historyFromServer) _history = SuggestionHistory.fromRows(results[4], _historyMillis);
         _cacheLoaded = true;
@@ -219,6 +221,7 @@ class _BookkeepingState extends State<BookkeepingScreen> {
       'quantityMilli': q,
       'factorMilli': f,
       'unitPrice': price,
+      if(kind=='sale') 'priceTier':l.wholesale?'wholesale':'retail',
       if (kind == 'purchase')
         'salePriceVnd': parseOrderAmount(l.salePrice.text, 'Giá bán sau nhập'),
     };
@@ -241,7 +244,7 @@ class _BookkeepingState extends State<BookkeepingScreen> {
     if(kind!='sale'||l.product==null)return null;
     try {
       final sum=_draftDemand()[l.product]??0, available=_stockQuantities[l.product]??0;
-      return sum>available?'Tổng mặt hàng vượt tồn kho':null;
+      return sum>available?'Tổng mặt hàng vượt tồn kê':null;
     } catch(_) {return 'Số lượng vượt giới hạn';}
   }
   String _saleStockLabel(LineDraft l) {
@@ -250,7 +253,7 @@ class _BookkeepingState extends State<BookkeepingScreen> {
       final stock=_stockQuantities[l.product]??0;
       final available=stock<0?0:stock;
       final requested=_draftDemand()[l.product]??0;
-      return 'Tồn: ${stockQuantity(available)} $base · Tổng trong đơn: ${stockQuantity(requested)} $base';
+      return 'Tồn kê: ${stockQuantity(available)} $base · Tổng trong đơn: ${stockQuantity(requested)} $base';
     } catch(_) {return 'Số lượng vượt giới hạn';}
   }
 
@@ -370,7 +373,7 @@ class _BookkeepingState extends State<BookkeepingScreen> {
       } catch (_) {
         // Preserve the original error when local storage cannot be read.
       }
-      var detail = 'v7.7.7 · $e';
+      var detail = 'v7.7.8 · $e';
       if (detail.contains('not-found') || detail.contains('NOT_FOUND')) {
         detail =
             'Không tìm thấy dữ liệu cần thiết. Kiểm tra lại danh mục và khách hàng/nhà cung cấp.';
@@ -492,11 +495,11 @@ class _BookkeepingState extends State<BookkeepingScreen> {
       line.factor.text = '1';
       final retail = (data['retailVnd'] as num?)?.round() ?? 0;
       if (kind == 'sale')
-        line.price.text = '$retail';
+        line.price.text = moneyText(line.wholesale ? FamilyApi.wholesalePrice(data) : retail);
       else {
         final lastPurchase = (data['lastPurchaseVnd'] as num?)?.round() ?? 0;
-        line.price.text = '$lastPurchase';
-        line.salePrice.text = '$retail';
+        line.price.text = moneyText(lastPurchase);
+        line.salePrice.text = moneyText(retail);
         line.editSalePrice = retail <= 0;
       }
     });
@@ -536,7 +539,7 @@ class _BookkeepingState extends State<BookkeepingScreen> {
               if (unit != base) {
                 line.price.clear();
               } else {
-                final amount = product[kind == 'purchase' ? 'lastPurchaseVnd' : 'retailVnd'];
+                final amount = kind=='sale' && line.wholesale ? FamilyApi.wholesalePrice(product) : product[kind == 'purchase' ? 'lastPurchaseVnd' : 'retailVnd'];
                 line.price.text = '${(amount as num?)?.round() ?? 0}';
               }
             });
@@ -682,7 +685,7 @@ class _BookkeepingState extends State<BookkeepingScreen> {
                   onTap: _pickSchedule)),
           Padding(padding: const EdgeInsets.only(bottom: 8), child: Text(kind=='purchase'
             ? 'Lưu phiếu nhập sẽ ghi kho và công nợ khi đồng bộ thành công.'
-            : 'Tồn kho và công nợ chỉ cập nhật khi xác nhận đã giao; đơn chờ chưa giữ hàng.', style: const TextStyle(fontSize:12))),
+            : 'Tồn kho và công nợ chỉ cập nhật khi xác nhận đã giao; đơn chờ giữ hàng theo tồn kê.', style: const TextStyle(fontSize:12))),
           const SizedBox(height: 12),
           StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
               stream: _productsStream,
@@ -785,7 +788,7 @@ class _BookkeepingState extends State<BookkeepingScreen> {
                                       )),
                                       FieldCaption(label: kind == 'purchase' ? 'Giá nhập (đ)' : 'Giá bán (đ)', child: TextField(
                                         controller: lines[i].price,
-                                        keyboardType: TextInputType.number,
+                                        keyboardType: TextInputType.number, inputFormatters: const [MoneyInput()],
                                         onChanged: (_) => setState(() {}),
                                         decoration: InputDecoration(),
                                       )),
@@ -795,6 +798,13 @@ class _BookkeepingState extends State<BookkeepingScreen> {
                                     }
                                     return Row(children: [Expanded(flex: 2, child: fields[0]), const SizedBox(width: 10), Expanded(flex: 3, child: fields[1])]);
                                   }),
+                                  if (kind == 'sale' && lines[i].productData != null) Wrap(spacing:8,children:[
+                                    for(final wholesale in [false,true]) ChoiceChip(label:Text(wholesale?'Giá sỉ':'Giá lẻ'),selected:lines[i].wholesale==wholesale,onSelected:(_)=>setState((){
+                                      final l=lines[i]; l.wholesale=wholesale;
+                                      final p=l.productData!;
+                                      if(l.unit.text==p['baseUnit']) l.price.text=moneyText(wholesale?FamilyApi.wholesalePrice(p):p['retailVnd']??0);
+                                      else l.price.clear();
+                                    }))]),
                                   if (kind == 'purchase') ...[
                                     const SizedBox(height: 10),
                                     if (!lines[i].editSalePrice)
@@ -806,7 +816,7 @@ class _BookkeepingState extends State<BookkeepingScreen> {
                                     else FieldCaption(label: 'Giá bán lẻ sau nhập (đ / đơn vị chuẩn)', child: TextField(
                                       controller: lines[i].salePrice,
                                       onChanged: (_) => setState(() {}),
-                                      keyboardType: TextInputType.number,
+                                      keyboardType: TextInputType.number, inputFormatters: const [MoneyInput()],
                                       decoration: const InputDecoration( helperText: '0: giữ giá hiện tại'),
                                     )),
                                   ],
@@ -841,14 +851,14 @@ class _BookkeepingState extends State<BookkeepingScreen> {
           const SizedBox(height: 8),
           FieldCaption(label: kind == 'sale' ? 'Khách đã trả (đ)' : 'Đã trả nhà cung cấp (đ)', child: TextField(
               controller: paid,
-              keyboardType: TextInputType.number,
+              keyboardType: TextInputType.number, inputFormatters: const [MoneyInput()],
               onChanged: (_) => setState(() {}),
               decoration: InputDecoration(
                   ))),
           const SizedBox(height: 8),
           Wrap(spacing: 8, runSpacing: 8, children: [
             OutlinedButton(onPressed: () => setState(() => paid.text = '0'), child: Text(kind == 'sale' ? 'Chưa thu tiền' : 'Chưa trả tiền')),
-            FilledButton.tonal(style: FilledButton.styleFrom(backgroundColor: const Color(0xffd9f1e9), foregroundColor: const Color(0xff075b4e)), onPressed: () => setState(() => paid.text = '${dueBeforePayment.toInt()}'), child: const Text('Thanh toán đủ')),
+            FilledButton.tonal(style: FilledButton.styleFrom(backgroundColor: const Color(0xffd9f1e9), foregroundColor: const Color(0xff075b4e)), onPressed: () => setState(() => paid.text = moneyText(dueBeforePayment.toInt())), child: const Text('Thanh toán đủ')),
           ]),
           TextButton.icon(
             onPressed: () => setState(() => showAdjustments = !showAdjustments),
@@ -857,13 +867,13 @@ class _BookkeepingState extends State<BookkeepingScreen> {
           ),
           if (kind == 'purchase' && (showAdjustments || fee.text != '0')) ...[
             const SizedBox(height: 8),
-            FieldCaption(label: 'Phí trả nhà cung cấp (đ)', child: TextField(controller: fee, keyboardType: TextInputType.number,
+            FieldCaption(label: 'Phí trả nhà cung cấp (đ)', child: TextField(controller: fee, keyboardType: TextInputType.number, inputFormatters: const [MoneyInput()],
               onChanged: (_) => setState(() {}), decoration: const InputDecoration(helperText:'Không gồm tiền trả bên vận chuyển'))),
           ],
-          if(kind=='sale' && (showAdjustments||surcharge.text!='0')) FieldCaption(label: 'Phụ thu giao xa / thu thêm (đ)', child: TextField(controller:surcharge,keyboardType:TextInputType.number,onChanged:(_)=>setState((){}),decoration:const InputDecoration(helperText:'Không hoàn lại khi trả hàng; ghi lý do ở ghi chú giao.'))),
+          if(kind=='sale' && (showAdjustments||surcharge.text!='0')) FieldCaption(label: 'Phụ thu giao xa / thu thêm (đ)', child: TextField(controller:surcharge,keyboardType: TextInputType.number, inputFormatters: const [MoneyInput()],onChanged:(_)=>setState((){}),decoration:const InputDecoration(helperText:'Không hoàn lại khi trả hàng; ghi lý do ở ghi chú giao.'))),
           if (showAdjustments || discount.text != '0') ...[
             const SizedBox(height: 8),
-            FieldCaption(label: 'Giảm giá (đ)', child: TextField(controller: discount, keyboardType: TextInputType.number,
+            FieldCaption(label: 'Giảm giá (đ)', child: TextField(controller: discount, keyboardType: TextInputType.number, inputFormatters: const [MoneyInput()],
               onChanged: (_) => setState(() {}), decoration: const InputDecoration())),
           ],
           const SizedBox(height: 16),
@@ -981,6 +991,7 @@ class LineDraft {
   Map<String, dynamic>? productData;
   String productName = 'Mặt hàng đã chọn';
   bool editSalePrice = true;
+  bool wholesale = false;
   final unit = TextEditingController(text: 'kg'),
       qty = TextEditingController(text: '1'),
       factor = TextEditingController(text: '1'),
@@ -1123,7 +1134,7 @@ class _ProductPickerState extends State<_ProductPicker> {
                           final retail =
                               (data['retailVnd'] as num?)?.round() ?? 0;
                           final wholesale =
-                              (data['wholesaleVnd'] as num?)?.round() ?? 0;
+                              FamilyApi.wholesalePrice(data);
                           return Card(
                               margin: const EdgeInsets.symmetric(vertical: 4),
                               child: ListTile(
@@ -1132,7 +1143,7 @@ class _ProductPickerState extends State<_ProductPicker> {
                                   Text(widget.kind == 'purchase'
                                     ? '$unit  ·  Giá nhập gần nhất: ${NumberFormat('#,##0', 'vi_VN').format(buy)} đ  ·  Giá bán lẻ: ${NumberFormat('#,##0', 'vi_VN').format(retail)} đ'
                                     : '$unit  ·  Bán lẻ: ${NumberFormat('#,##0', 'vi_VN').format(retail)} đ  ·  Bán sỉ: ${NumberFormat('#,##0', 'vi_VN').format(wholesale)} đ'),
-                                  if (widget.kind == 'sale') Text('${widget.stockFromCache?'Tồn gần nhất':'Tồn kho'}: ${stockQuantity(widget.stock[doc.id]??0)} $unit', style:TextStyle(color:Theme.of(context).colorScheme.primary,fontWeight:FontWeight.w600)),
+                                  if (widget.kind == 'sale') Text('${widget.stockFromCache?'Tồn gần nhất':'Tồn kê'}: ${stockQuantity(widget.stock[doc.id]??0)} $unit', style:TextStyle(color:Theme.of(context).colorScheme.primary,fontWeight:FontWeight.w600)),
                                   if ((widget.counts[doc.id]??0)>0) Text([
                                     if ((widget.preferred[doc.id]??0)>0) 'Đối tác quen',
                                     '${widget.counts[doc.id]} lần ${widget.kind=='sale'?'bán':'nhập'}',

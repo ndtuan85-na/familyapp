@@ -22,7 +22,7 @@ class SaleStockLimit implements Exception {
   final String product,unit;
   final int requested,available;
   @override
-  String toString() => 'SALE_STOCK_LIMIT: $product: tổng bán ${stockQuantity(requested)} $unit, tồn kho chỉ còn ${stockQuantity(available)} $unit.';
+  String toString() => 'SALE_STOCK_LIMIT: $product: tổng bán ${stockQuantity(requested)} $unit, tồn kê chỉ còn ${stockQuantity(available)} $unit.';
 }
 
 void requireSaleStock(Map<String,int> demand, Map<String,int> stock,

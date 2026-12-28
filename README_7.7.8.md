@@ -1,0 +1,7 @@
+# Tam An 7.7.8 / build 778
+- VND formatter on current online money input fields; price tier selection per sale line; wholesale fallback to retail for missing/zero unconfigured legacy prices. Existing positive wholesale prices preserved.
+- Size grades: create separate products (e.g. Ca 0.5 kg/con, Ca 1 kg/con), each with its own stock and price list. No automatic size-based price rules.
+- Stock holds are keyed by order ID on the physical stock document. Current Flutter Firestore transactions reserve, replace, release or consume holds. Purchase edits and supplier returns check reserved stock. Historical stock reports remain physical stock.
+- Before rollout: back up, resolve all old pending sales (deliver or cancel), synchronize pending operations, then update BOTH devices. Old clients and legacy callable Functions do not implement holds; do not use them concurrently. New sales are blocked if old pending sales remain. No automated migration of old pending sales. Offline queued orders are not guaranteed until server synchronization succeeds.
+- Existing Firestore rules permit member writes; this is not a server-enforced security boundary against old or modified clients. No change to Firebase Functions or rules in this release.
+- Node tests 17/17 and static contracts 25/25 passed. New Dart tests and emulator smoke additions not executed: Flutter SDK unavailable. Verify GitHub Actions and two-device concurrency before production use.

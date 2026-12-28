@@ -1,3 +1,4 @@
+import 'money_input.dart';
 import 'field_caption.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/material.dart';
@@ -127,7 +128,7 @@ class _ExpenseManagementScreenState extends State<ExpenseManagementScreen> {
               const SizedBox(height: 12),
               FieldCaption(label: 'Số tiền (VND)', child: TextField(
                 controller: amount,
-                keyboardType: TextInputType.number,
+                keyboardType: TextInputType.number, inputFormatters: const [MoneyInput()],
                 decoration: const InputDecoration(
                   
                   hintText: 'Ví dụ: 150000'),

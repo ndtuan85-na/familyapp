@@ -1,3 +1,4 @@
+import 'money_input.dart';
 import 'field_caption.dart';
 import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
@@ -109,13 +110,13 @@ class _PurchaseEditScreenState extends State<PurchaseEditScreen> {
             const SizedBox(height:8),
             FieldCaption(label: 'Số lượng', child: TextField(controller:quantities[i],enabled:!saving,keyboardType:const TextInputType.numberWithOptions(decimal:true),decoration:const InputDecoration(),onChanged:(_)=>setState((){}))),
             const SizedBox(height:8),
-            FieldCaption(label: 'Đơn giá nhập (đ)', child: TextField(controller:prices[i],enabled:!saving,keyboardType:TextInputType.number,decoration:const InputDecoration(),onChanged:(_)=>setState((){}))),
+            FieldCaption(label: 'Đơn giá nhập (đ)', child: TextField(controller:prices[i],enabled:!saving,keyboardType: TextInputType.number, inputFormatters: const [MoneyInput()],decoration:const InputDecoration(),onChanged:(_)=>setState((){}))),
           ]))),
-          FieldCaption(label: 'Phí nhà cung cấp (đ)', child: TextField(controller:fee,enabled:!saving,keyboardType:TextInputType.number,decoration:const InputDecoration(),onChanged:(_)=>setState((){}))),
+          FieldCaption(label: 'Phí nhà cung cấp (đ)', child: TextField(controller:fee,enabled:!saving,keyboardType: TextInputType.number, inputFormatters: const [MoneyInput()],decoration:const InputDecoration(),onChanged:(_)=>setState((){}))),
           const SizedBox(height:8),
-          FieldCaption(label: 'Giảm giá nhập (đ)', child: TextField(controller:discount,enabled:!saving,keyboardType:TextInputType.number,decoration:const InputDecoration(),onChanged:(_)=>setState((){}))),
+          FieldCaption(label: 'Giảm giá nhập (đ)', child: TextField(controller:discount,enabled:!saving,keyboardType: TextInputType.number, inputFormatters: const [MoneyInput()],decoration:const InputDecoration(),onChanged:(_)=>setState((){}))),
           const SizedBox(height:8),
-          FieldCaption(label: 'Đã trả NCC khi nhập (đ)', child: TextField(controller:paid,enabled:!saving,keyboardType:TextInputType.number,decoration:const InputDecoration())),
+          FieldCaption(label: 'Đã trả NCC khi nhập (đ)', child: TextField(controller:paid,enabled:!saving,keyboardType: TextInputType.number, inputFormatters: const [MoneyInput()],decoration:const InputDecoration())),
           const SizedBox(height:12),
           Text('Tổng tiền sau sửa: ${total==null?"—":NumberFormat.decimalPattern('vi_VN').format(total)} đ',style:const TextStyle(fontWeight:FontWeight.w700)),
           const Text('Không đổi mã hàng/đơn vị, không thêm hoặc xóa dòng. Nếu sai mặt hàng, xử lý bằng chứng từ thích hợp.'),

@@ -1,3 +1,4 @@
+import 'money_input.dart';
 import 'field_caption.dart';
 import 'dart:convert';
 import 'package:flutter/material.dart';
@@ -29,19 +30,19 @@ class PriceListScreen extends StatelessWidget {
   );
   Future<void> _edit(BuildContext context,QueryDocumentSnapshot<Map<String,dynamic>> doc) async {
     final data=doc.data();
-    final retail=TextEditingController(text:'${data['retailVnd']??0}');
-    final wholesale=TextEditingController(text:'${data['wholesaleVnd']??0}');
+    final retail=TextEditingController(text:moneyText(data['retailVnd']??0));
+    final wholesale=TextEditingController(text:moneyText(FamilyApi.wholesalePrice(data)));
     final changed=await showDialog<bool>(context:context,builder:(ctx)=>AlertDialog(
       title:Text(data['name']?.toString()??doc.id),
       content:Column(mainAxisSize:MainAxisSize.min,children:[
-        FieldCaption(label: 'Giá lẻ VND/đơn vị chuẩn', child: TextField(controller:retail,keyboardType:TextInputType.number,decoration:const InputDecoration())),
+        FieldCaption(label: 'Giá lẻ VND/đơn vị chuẩn', child: TextField(controller:retail,keyboardType: TextInputType.number, inputFormatters: const [MoneyInput()],decoration:const InputDecoration())),
         const SizedBox(height:12),
-        FieldCaption(label: 'Giá sỉ VND/đơn vị chuẩn', child: TextField(controller:wholesale,keyboardType:TextInputType.number,decoration:const InputDecoration())),
+        FieldCaption(label: 'Giá sỉ VND/đơn vị chuẩn', child: TextField(controller:wholesale,keyboardType: TextInputType.number, inputFormatters: const [MoneyInput()],decoration:const InputDecoration())),
       ]),
       actions:[TextButton(onPressed:()=>Navigator.pop(ctx,false),child:const Text('Đóng')),
       FilledButton(onPressed:()=>Navigator.pop(ctx,true),child:const Text('Lưu giá'))]));
     if(changed!=true)return;
-    final a=int.tryParse(retail.text.trim()),b=int.tryParse(wholesale.text.trim());
+    final a=int.tryParse(retail.text.replaceAll('.','').trim()),b=int.tryParse(wholesale.text.replaceAll('.','').trim());
     if(a==null||b==null||a<0||b<0){if(context.mounted)ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('Đơn giá phải là số nguyên không âm')));return;}
     try{
       await FamilyApi.master('products',doc.id,{'name':data['name'],'baseUnit':data['baseUnit']??'kg','category':data['category']??'Thực phẩm khác','units':data['units']??{},'retailVnd':a,'wholesaleVnd':b,'priceRevisionId':const Uuid().v4()});
