@@ -6,6 +6,7 @@ import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/foundation.dart' show kIsWeb, ValueNotifier;
 import 'firebase_options.dart';
 import 'v2_api.dart';
+import 'server_transaction.dart';
 import 'models.dart';
 import 'store.dart';
 
@@ -28,7 +29,7 @@ class CloudSync {
   int _enqueuing = 0;
   Future<int>? _activeSync;
   String? lastSyncError;
-  static const _writeTimeout = Duration(seconds: 10);
+  static const _writeTimeout = Duration(seconds: 45);
 
   void _watchAuth() {
     _authSubscription ??= FirebaseAuth.instance.authStateChanges().listen((user) {
@@ -157,6 +158,14 @@ class CloudSync {
       }
     });
     _startCacheListeners(hid);
+    try {
+      await FamilyServer.call('migrateReservations',{'householdId':hid,'actor':uid})
+          .timeout(const Duration(seconds:15));
+    } catch(e) {
+      // Offline reading remains available. Every financial write separately
+      // requires migration on the server before it can commit.
+      if(_authUser?.uid==uid&&householdId==hid)sessionRestoreError='Kiểm tra tồn kê máy chủ: $e';
+    }
     await sync();
   }
 
@@ -284,6 +293,21 @@ class CloudSync {
       final order=snap.data();
       if(_authUser?.uid!=user.uid||householdId!=hid)throw StateError('Phiên đăng nhập đã thay đổi.');
       if(order==null||order['kind']!='sale'||(order['revision']??0)==(op.payload['expectedRevision']??0))throw StateError('Chưa xác minh được phiên bản đơn đã thay đổi.');
+      await Store.instance.completeOperation(op.id);
+    }finally{_enqueuing--;}
+    await sync();
+  }
+
+  Future<void> discardDeliveryPaymentConflict(String operationId) async {
+    final user=_authUser,hid=householdId;
+    if(user==null||hid==null)throw StateError('Hãy đăng nhập.');
+    _enqueuing++;
+    try{
+      await _activeSync;
+      final op=(await Store.instance.pendingOperations(uid:user.uid,householdId:hid)).firstWhere((p)=>p.id==operationId);
+      if(op.type!='confirmOrder'||!(op.lastError??'').contains('DELIVERY_PAYMENT_CONFLICT:'))throw StateError('Không phải thao tác bị từ chối.');
+      final snap=await FirebaseFirestore.instance.collection('households').doc(hid).collection('orders').doc('${op.payload['orderId']}').get(const GetOptions(source:Source.server)).timeout(_writeTimeout);
+      if(_authUser?.uid!=user.uid||householdId!=hid||snap.data()?['status']!='confirmed')throw StateError('Chưa xác minh được trạng thái giao.');
       await Store.instance.completeOperation(op.id);
     }finally{_enqueuing--;}
     await sync();

@@ -84,7 +84,7 @@ class SaleWorkflowContract(unittest.TestCase):
         self.assertIn("doc['dueVnd'] != originalDue", edit)
         self.assertIn("returned.values.any", edit)
         self.assertIn("_checkPurchaseEdit(o,d,stocks);",edit)
-        self.assertIn("db.runTransaction<void>",edit)
+        self.assertIn("FamilyServer.runTransaction<void>",edit)
         self.assertIn("beforeOrder",edit)
         self.assertIn("beforeDocument",edit)
         self.assertIn("requestKey",edit)

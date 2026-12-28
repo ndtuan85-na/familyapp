@@ -162,7 +162,7 @@ class _SalesDeliveryScreenState extends State<SalesDeliveryScreen> {
         ? '${eligible.first.name} · ${_vnd(eligible.first.total)}\n\n' : '';
     final explanation = confirm
         ? '${singleOrderSummary}Chỉ xác nhận khi khách đã nhận hàng (kể cả bán tại chỗ). Tồn kho, sổ bán và công nợ được ghi đúng một lần khi máy chủ xác nhận. Nếu chưa có mạng, thao tác chờ đồng bộ.'
-        : 'Chỉ hủy đơn chưa giao. Đơn đã xác nhận phải xử lý bằng nghiệp vụ trả hàng.';
+        : 'Chỉ hủy đơn chưa giao. Nếu đã thu ứng trước, hãy hoàn tiền khách trước khi xác nhận; ứng dụng sẽ ghi chi vào quỹ của bạn. Đơn đã giao phải dùng nghiệp vụ trả hàng.';
     final payment = confirm && eligible.length == 1 ? await _deliveryPayment(eligible.first) : null;
     if (confirm && eligible.length == 1 && payment == null) return;
     if ((!(confirm && eligible.length == 1) && !await _ask(title, confirm ? '$explanation Không thu thêm tiền khi xác nhận nhiều đơn.' : explanation)) || !mounted || !validSession || busy.isNotEmpty || localError || loadingLocal) return;

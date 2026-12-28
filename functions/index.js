@@ -128,3 +128,8 @@ Object.assign(exports,require('./ledger_ops').createOperations({db,admin,root,in
 
 
 Object.assign(exports,require('./push').setup({db}));
+
+// R4: never allow the legacy parallel posting paths to bypass server reservations.
+const retired=onCall(async()=>{throw new HttpsError('failed-precondition','Hãy cập nhật FamilyApp 9.9.9 bản cuối.');});
+for(const name of ['upsertMaster','postDocument','createOrder','confirmOrder','cancelOrder','settleDocument','returnSale','cancelPurchase'])exports[name]=retired;
+Object.assign(exports,require('./family_commit').setup({db,admin,root,invalid}));

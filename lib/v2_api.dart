@@ -1,9 +1,9 @@
 import 'dart:convert';
 import 'package:cloud_firestore/cloud_firestore.dart';
-import 'package:flutter/services.dart';
 import 'cloud_sync.dart';
 import 'order_amount.dart';
 import 'sale_stock.dart';
+import 'server_transaction.dart';
 
 class FamilyApi {
   static String get household =>
@@ -86,7 +86,7 @@ class FamilyApi {
   static Map<String,dynamic> _holds(Map<String,dynamic> stock) => Map<String,dynamic>.from(stock['holds'] as Map? ?? {});
   static int availableStock(Map<String,dynamic> stock, {String? excluding}) =>
       _int(stock['qtyMilli']??0,'Tồn kho') - _holds(stock).entries.where((e)=>e.key!=excluding).fold<int>(0,(n,e)=>n+_int(e.value,'Giữ hàng'));
-  static Future<void> _reserve(Transaction tx, DocumentReference<Map<String,dynamic>> Function(String) ref, String id, Map<String,int> demand, Iterable<String> oldIds) async {
+  static Future<void> _reserve(FamilyTransaction tx, DocumentReference<Map<String,dynamic>> Function(String) ref, String id, Map<String,int> demand, Iterable<String> oldIds) async {
     final updates=<String,Map<String,dynamic>>{};
     for(final pid in {...demand.keys,...oldIds}) {
       final data=(await tx.get(ref(pid))).data()??{};
@@ -128,10 +128,6 @@ class FamilyApi {
         throw StateError('Mã phiếu đã được sử dụng.');
       }
       return {'id': id, 'status': saved.data()?['status']};
-    }
-    if(kind=='sale') {
-      final pending=await db.collection('households').doc(hid).collection('orders').where('status',isEqualTo:'pending').get(const GetOptions(source:Source.server));
-      if(pending.docs.any((d)=>d.data()['kind']=='sale'&&d.data()['reservationVersion']!=1)) throw StateError('Cần giao hoặc hủy các đơn chờ từ phiên bản cũ trước khi tạo đơn mới.');
     }
     final immediatePurchase = kind == 'purchase' && payload['receiptMode'] == 'immediate';
     final partyKind = kind == 'purchase' ? 'suppliers' : 'customers';
@@ -179,7 +175,7 @@ class FamilyApi {
     final deliveryNote = kind == 'sale' ? '${payload['deliveryNote'] ?? ''}'.trim() : '';
     if (deliveryNote.length > 500) throw StateError('Ghi chú giao hàng tối đa 500 ký tự.');
     final ref = scopedDoc('orders', id);
-    return db.runTransaction((tx) async {
+    return FamilyServer.runTransaction((tx) async {
       checkSession();
       final existing = await tx.get(ref);
       if (existing.exists) {
@@ -211,7 +207,7 @@ class FamilyApi {
           'name': partyName,
           'phone': newParty['phone'],
           'address': '${newParty['address'] ?? ''}',
-          'createdAt': FieldValue.serverTimestamp(),
+          'createdAt': serverStamp,
           'createdBy': actor,
         });
       }
@@ -228,7 +224,7 @@ class FamilyApi {
         'lines': cooked, 'surchargeVnd': surcharge, 'paidVnd': paid, 'feeVnd': fee, 'discountVnd': discount,
         'grossVnd': gross, 'scheduledAt': Timestamp.fromDate(at.toUtc()),
         'status': 'pending', if(kind=='sale') 'reservationVersion':1, 'reminderSent': false, 'overdueSent': false,
-        'createdBy': actor, 'createdAt': FieldValue.serverTimestamp()
+        'createdBy': actor, 'createdAt': serverStamp
       };
       if (immediatePurchase) {
         // All reads before writes. New receipts post atomically: no intermediate pending purchase.
@@ -257,22 +253,22 @@ class FamilyApi {
             'qtyMilli': orderGross([_int(old['qtyMilli'] ?? 0, 'Tồn kho'), delta['qty']!]),
             'valueVnd': orderGross([_int(old['valueVnd'] ?? 0, 'Giá trị tồn'), delta['value']!]),
             'version': nextVersion,
-            'updatedAt': FieldValue.serverTimestamp(),
+            'updatedAt': serverStamp,
           });
         }
         for (final e in _purchasePriceUpdates(cooked).entries) {
           tx.set(scopedDoc('products', e.key), e.value, SetOptions(merge:true));
         }
-        tx.set(balRef, {'balanceVnd':nextBalance,'updatedAt':FieldValue.serverTimestamp()}, SetOptions(merge:true));
+        tx.set(balRef, {'balanceVnd':nextBalance,'updatedAt':serverStamp}, SetOptions(merge:true));
         tx.set(postedRef, {
           'kind':'purchase','counterpartyId':partyId,'counterpartyName':savedPartyName,
           'relatedId':id,'lines':rows,'feeVnd':fee,'discountVnd':discount,'paidVnd':paid,'dueVnd':due,
           'returnedMilli':<String,int>{},'status':'posted','stockVersions':versions,
-          'createdBy':actor,'createdAt':FieldValue.serverTimestamp(),'revision':0,
+          'createdBy':actor,'createdAt':serverStamp,'revision':0,
           'summary':_purchaseSummary(gross,paid,due),
         });
         tx.set(ref, {...order,'status':'confirmed','confirmedBy':actor,
-          'confirmedAt':FieldValue.serverTimestamp(),'documentId':postedRef.id,'revision':0});
+          'confirmedAt':serverStamp,'documentId':postedRef.id,'revision':0});
         tx.set(scopedDoc('notifications', '${id}_created'),
           _notice('Đã nhập hàng', '$savedPartyName: $gross đ', 'orderConfirmed', id));
         return {'id':id,'status':'confirmed','documentId':postedRef.id};
@@ -380,7 +376,7 @@ class FamilyApi {
     final party = _text(payload['counterpartyId'],'Nhà cung cấp',max:100);
     final requestKey=jsonEncode({'revision':expected,'party':party,'date':at.toUtc().toIso8601String(),'lines':lines,'paid':paid,'fee':fee,if(discount!=0)'discount':discount});
     final oref = ref('orders',orderId), audit = ref('documents','${orderId}_edit_$editId');
-    await db.runTransaction<void>((tx) async {
+    await FamilyServer.runTransaction<void>((tx) async {
       if (CloudSync.instance.currentUser?.uid!=actor || CloudSync.instance.householdId!=hid) throw StateError('Phiên đăng nhập đã thay đổi.');
       final prior = await tx.get(audit);
       if (prior.exists) {
@@ -433,7 +429,7 @@ class FamilyApi {
         versions[pid]=orderGross([_int(x['version'],'Phiên bản tồn'),1]);
         if(quantity < currentQty-availableStock(x)) throw StateError('Không đủ tồn kê sau sửa phiếu nhập.');
         nextStock[pid]={'holds':_holds(x),'qtyMilli':quantity,'valueVnd':value,'version':versions[pid],
-          'updatedAt':FieldValue.serverTimestamp()};
+          'updatedAt':serverStamp};
       }
       if (CloudSync.instance.currentUser?.uid!=actor || CloudSync.instance.householdId!=hid) throw StateError('Phiên đăng nhập đã thay đổi.');
       for(final e in nextStock.entries) { tx.set(ref('stock',e.key),e.value); }
@@ -441,17 +437,17 @@ class FamilyApi {
       for(final e in _purchasePriceUpdates(cooked).entries) {
         tx.set(ref('products',e.key),{'lastPurchaseVnd':e.value['lastPurchaseVnd']},SetOptions(merge:true));
       }
-      if(party!=oldParty) tx.set(oldBalRef,{'balanceVnd':oldBal-oldDue,'updatedAt':FieldValue.serverTimestamp()},SetOptions(merge:true));
-      tx.set(newBalRef,{'balanceVnd':orderGross([party==oldParty?oldBal-oldDue:newBal,due]),'updatedAt':FieldValue.serverTimestamp()},SetOptions(merge:true));
+      if(party!=oldParty) tx.set(oldBalRef,{'balanceVnd':oldBal-oldDue,'updatedAt':serverStamp},SetOptions(merge:true));
+      tx.set(newBalRef,{'balanceVnd':orderGross([party==oldParty?oldBal-oldDue:newBal,due]),'updatedAt':serverStamp},SetOptions(merge:true));
       final revision=expected+1, name='${supplier['name']??''}';
-      final meta={'revision':revision,'editedBy':actor,'editedAt':FieldValue.serverTimestamp()};
+      final meta={'revision':revision,'editedBy':actor,'editedAt':serverStamp};
       tx.update(oref,{...meta,'counterpartyId':party,'counterpartyName':name,'lines':cooked,
         'grossVnd':gross,'feeVnd':fee,'discountVnd':discount,'paidVnd':paid,'scheduledAt':Timestamp.fromDate(at.toUtc())});
       tx.update(dref,{...meta,'counterpartyId':party,'counterpartyName':name,'lines':newRows,
         'feeVnd':fee,'discountVnd':discount,'paidVnd':paid,'dueVnd':due,'stockVersions':versions,'summary':_purchaseSummary(gross,paid,due)});
       tx.set(_doc('notifications', audit.id), _notice('Đã sửa phiếu nhập', name, 'purchaseEdited', orderId));
       tx.set(audit,{'kind':'purchaseEditAudit','status':'audit','relatedId':orderId,'originalId':dref.id,
-        'beforeOrder':o,'beforeDocument':d,'requestKey':requestKey,'revision':revision,'createdBy':actor,'createdAt':FieldValue.serverTimestamp()});
+        'beforeOrder':o,'beforeDocument':d,'requestKey':requestKey,'revision':revision,'createdBy':actor,'createdAt':serverStamp});
     });
   }
 
@@ -472,7 +468,7 @@ class FamilyApi {
     if (!validKey) throw StateError('Ngày hoặc tháng áp dụng không hợp lệ.');
     final ref = _doc('documents', id);
     final notice = _doc('notifications', '${id}_created');
-    return db.runTransaction((tx) async {
+    return FamilyServer.runTransaction((tx) async {
       final existing = await tx.get(ref);
       if (existing.exists) return {'id': id, 'alreadySaved': true};
       tx.set(ref, {
@@ -483,7 +479,7 @@ class FamilyApi {
         'periodKey': periodKey,
         'note': '${payload['note'] ?? ''}'.trim(),
         'status': 'posted',
-        'createdAt': FieldValue.serverTimestamp(),
+        'createdAt': serverStamp,
         'createdBy': uid,
       });
       tx.set(
@@ -545,7 +541,7 @@ class FamilyApi {
     final phone='${newParty?['phone']??''}'.trim();
     if(phone.length>240)throw StateError('Số điện thoại quá dài.');
     final requestKey=jsonEncode({'revision':expectedRevision,'party':partyId,'name':newName,'phone':phone,'lines':lines,'paid':paid,'discount':discount,'surcharge':surcharge,'at':at.toUtc().toIso8601String(),'note':note});
-    await db.runTransaction<void>((tx) async {
+    await FamilyServer.runTransaction<void>((tx) async {
       checkSession();
       final prior=await tx.get(audit);
       if(prior.exists){
@@ -575,15 +571,15 @@ class FamilyApi {
       await _reserve(tx,(pid)=>root.collection('stock').doc(pid),orderId,demand,(order['lines'] as List).map((l)=>l['productId'] as String));
       final cooked=lines.map((l)=>{...l,'productName':products[l['productId']]!['name']}).toList();
       checkSession();
-      if(party==null)tx.set(partyRef,{'name':newName,'phone':phone,'address':'','createdAt':FieldValue.serverTimestamp(),'createdBy':actor});
+      if(party==null)tx.set(partyRef,{'name':newName,'phone':phone,'address':'','createdAt':serverStamp,'createdBy':actor});
       tx.update(ref,{'counterpartyId':partyId,'counterpartyName':party?['name']??newName,
         'counterpartyPhone':party?['phone']??phone,'counterpartyAddress':party?['address']??'',
         'lines':cooked,'reservationVersion':1,'grossVnd':gross,'surchargeVnd':surcharge,'discountVnd':discount,'paidVnd':paid,'scheduledAt':Timestamp.fromDate(at.toUtc()),
         'deliveryNote':note,'reminderSent':false,'overdueSent':false,'revision':expectedRevision+1,
-        'editedBy':actor,'editedAt':FieldValue.serverTimestamp()});
+        'editedBy':actor,'editedAt':serverStamp});
       tx.set(_doc('notifications', audit.id), _notice('Đã sửa đơn bán', '${party?['name']??newName}', 'saleEdited', orderId));
       tx.set(audit,{'kind':'saleEditAudit','status':'audit','relatedId':orderId,'revision':expectedRevision+1,
-        'beforeOrder':order,'requestKey':requestKey,'createdBy':actor,'createdAt':FieldValue.serverTimestamp()});
+        'beforeOrder':order,'requestKey':requestKey,'createdBy':actor,'createdAt':serverStamp});
     });
   }
 
@@ -605,13 +601,19 @@ class FamilyApi {
     }
 
     final orderRef = scopedDoc('orders', orderId);
-    return db.runTransaction((tx) async {
+    return FamilyServer.runTransaction((tx) async {
       checkSession();
       final orderSnap = await tx.get(orderRef);
       if (!orderSnap.exists) throw StateError('Không tìm thấy phiếu.');
       final o = orderSnap.data()!;
-      if (o['status'] == 'confirmed')
+      if (o['status'] == 'confirmed') {
+        if(o['kind']=='sale' && deliveryPaidVnd>0 &&
+          (o['confirmedBy']!=actor || (o['deliveryPaidVnd']??0)!=deliveryPaidVnd ||
+          (o['deliveryPaymentMethod']??'cash')!=deliveryMethod || (o['deliveryFund']??'self')!=deliveryFund)) {
+          throw StateError('DELIVERY_PAYMENT_CONFLICT: Đơn đã giao. Tiền thu khác yêu cầu này; hãy đối chiếu công nợ và sổ quỹ, không ghi lại khoản đã thu.');
+        }
         return {'id': orderId, 'alreadyConfirmed': true};
+      }
       if (o['status'] != 'pending')
         throw StateError('Phiếu đã hủy hoặc không còn chờ xác nhận.');
       _checkSaleActionRevision(o,expectedRevision);
@@ -720,7 +722,7 @@ class FamilyApi {
       }
       tx.set(
           balanceRef,
-          {'balanceVnd': newBalance, 'updatedAt': FieldValue.serverTimestamp()},
+          {'balanceVnd': newBalance, 'updatedAt': serverStamp},
           SetOptions(merge: true));
       tx.set(docRef, {
         'kind': kind,
@@ -743,7 +745,7 @@ class FamilyApi {
           for (final id in productIds) id: stock[id]!['version']
         },
         'createdBy': actor,
-        'createdAt': FieldValue.serverTimestamp(),
+        'createdAt': serverStamp,
         'summary': {
           'grossVnd': gross,
           'cogsVnd': cogs,
@@ -760,7 +762,7 @@ class FamilyApi {
         if (kind == 'sale') 'deliveryPaymentMethod': deliveryMethod,
         if (kind == 'sale') 'deliveryFund': deliveryFund,
         'confirmedBy': actor,
-        'confirmedAt': FieldValue.serverTimestamp(),
+        'confirmedAt': serverStamp,
         'documentId': docRef.id
       });
       tx.set(
@@ -789,7 +791,7 @@ class FamilyApi {
 
     final ref = scopedDoc('orders', id),
         notice = scopedDoc('notifications', '${id}_cancelled');
-    return db.runTransaction((tx) async {
+    return FamilyServer.runTransaction((tx) async {
       checkSession();
       final s = await tx.get(ref);
       if (s.exists && s.data()?['status'] == 'cancelled') {
@@ -803,7 +805,7 @@ class FamilyApi {
       tx.update(ref, {
         'status': 'cancelled',
         'cancelledBy': actor,
-        'cancelledAt': FieldValue.serverTimestamp()
+        'cancelledAt': serverStamp
       });
       tx.set(notice,
           _notice('Phiếu đã hủy', 'Mã phiếu $id', 'orderCancelled', id));
@@ -902,7 +904,7 @@ class FamilyApi {
         'units': Map<String, dynamic>.from((data['units'] as Map?) ?? const {})
       });
       if(data['wholesaleVnd']!=null) body['wholesaleConfigured']=true;
-      for (final f in ['retailVnd', 'wholesaleVnd']) {
+      for (final f in ['retailVnd', 'wholesaleVnd','retailThresholdMilli','retailThresholdVnd']) {
         if (data[f] != null) body[f] = _int(data[f], f);
       }
     } else {
@@ -911,7 +913,8 @@ class FamilyApi {
       }
     }
     final ref = _doc(kind, id);
-    await db.runTransaction<bool>((tx) async {
+    final actor=uid;
+    await FamilyServer.runTransaction<bool>((tx) async {
       final old = await tx.get(ref);
       if(requireExisting&&!old.exists)throw StateError('Đối tác đã bị xóa; tải lại danh sách.');
       if (kind == 'products' &&
@@ -919,7 +922,7 @@ class FamilyApi {
           old.data()?['baseUnit'] != body['baseUnit'])
         throw StateError(
             'Không thể đổi đơn vị chuẩn sau khi đã dùng mặt hàng.');
-      tx.set(ref, {...body, 'updatedAt': FieldValue.serverTimestamp()},
+      tx.set(ref, {...body, 'updatedAt': serverStamp},
           SetOptions(merge: true));
       return true;
     });
@@ -964,9 +967,7 @@ class FamilyApi {
         throw StateError(
             'Không thể xóa vì hải sản đã được dùng trong phiếu nhập hoặc bán.');
       }
-      final batch = db.batch()..delete(target);
-      if (stock.exists) batch.delete(stock.reference);
-      await batch.commit();
+      await FamilyServer.call('deleteFamilyMaster', {'kind':kind,'id':id});
       return;
     }
 
@@ -998,39 +999,11 @@ class FamilyApi {
     if (((balance.data()?['balanceVnd'] as num?)?.toInt() ?? 0) != 0) {
       throw StateError('Không thể xóa vì đối tác vẫn còn công nợ.');
     }
-    await target.delete();
+    await FamilyServer.call('deleteFamilyMaster', {'kind':kind,'id':id});
   }
 
   static Future<Map<String, dynamic>> seedCatalog() async {
-    final parsed =
-        jsonDecode(await rootBundle.loadString('assets/catalog.json')) as List;
-    final rows = parsed.cast<Map<String, dynamic>>();
-    var added = 0, skipped = 0;
-    for (var start = 0; start < rows.length; start += 400) {
-      final batch = db.batch();
-      for (final row in rows.skip(start).take(400)) {
-        final ref = _doc('products', '${row['code']}');
-        final existing = await ref.get();
-        if (existing.exists) {
-          skipped++;
-          continue;
-        }
-        batch.set(ref, {
-          'name': row['name'],
-          'category': row['category'],
-          'baseUnit': row['base_unit'] ?? 'kg',
-          'sourceType': row['source_type'] ?? 'local',
-          'units': <String, dynamic>{},
-          'retailVnd': 0,
-          'wholesaleVnd': 0,
-          'createdAt': FieldValue.serverTimestamp(),
-          'updatedAt': FieldValue.serverTimestamp()
-        });
-        added++;
-      }
-      await batch.commit();
-    }
-    return {'added': added, 'skipped': skipped, 'total': rows.length};
+    return FamilyServer.call('seedCatalog', {});
   }
 
   static Future<Map<String, dynamic>> createDeliverySchedule(
@@ -1055,7 +1028,7 @@ class FamilyApi {
     }
     final ref = _doc('deliverySchedules', id),
         notice = _doc('notifications', '${id}_created');
-    return db.runTransaction((tx) async {
+    return FamilyServer.runTransaction((tx) async {
       final old = await tx.get(ref);
       if (old.exists) return {'id': id, 'status': old.data()?['status']};
       tx.set(ref, {
@@ -1068,7 +1041,7 @@ class FamilyApi {
         'reminderSent': false,
         'overdueSent': false,
         'createdBy': uid,
-        'createdAt': FieldValue.serverTimestamp()
+        'createdAt': serverStamp
       });
       tx.set(
           notice,
@@ -1086,7 +1059,7 @@ class FamilyApi {
       throw StateError('Thao tác không hợp lệ.');
     final ref = _doc('deliverySchedules', id),
         notice = _doc('notifications', '${id}_$action');
-    await db.runTransaction<bool>((tx) async {
+    await FamilyServer.runTransaction<bool>((tx) async {
       final s = await tx.get(ref);
       if (!s.exists || s.data()?['status'] != 'pending')
         throw StateError('Lịch không còn chờ giao.');
@@ -1094,7 +1067,7 @@ class FamilyApi {
       tx.update(ref, {
         'status': status,
         'updatedBy': uid,
-        'updatedAt': FieldValue.serverTimestamp()
+        'updatedAt': serverStamp
       });
       tx.set(
           notice,
@@ -1129,7 +1102,7 @@ class FamilyApi {
       if (d[mark] == true) continue;
       final nref = _doc('notifications',
           '${snap.id}_${delivery ? 'delivery' : 'order'}_${late ? 'overdue' : 'soon'}');
-      await db.runTransaction<bool>((tx) async {
+      await FamilyServer.runTransaction<bool>((tx) async {
         final latest = await tx.get(snap.reference),
             notice = await tx.get(nref);
         if (!latest.exists ||
@@ -1166,7 +1139,7 @@ class FamilyApi {
         'orderId': id,
         'readBy': <String>[],
         'createdBy': uid,
-        'createdAt': FieldValue.serverTimestamp()
+        'createdAt': serverStamp
       };
   static Future<Map<String, dynamic>> _postLedger(
       Map<String, dynamic> payload) async {
@@ -1205,7 +1178,7 @@ class FamilyApi {
           payload['paymentMethod'] ?? 'Tiền mặt', 'Hình thức thanh toán',
           max: 40);
       final note = '${payload['note'] ?? ''}'.trim();
-      return db.runTransaction((tx) async {
+      return FamilyServer.runTransaction((tx) async {
         checkSession();
         final exists = await tx.get(existingRef);
         if (exists.exists) {
@@ -1253,13 +1226,13 @@ class FamilyApi {
               x = docs['${a['id']}']!.data()!;
           tx.update(ref, {
             'dueVnd': (x['dueVnd'] as num).toInt() - (a['amountVnd'] as int),
-            'updatedAt': FieldValue.serverTimestamp()
+            'updatedAt': serverStamp
           });
         }
         current -= paid;
         tx.set(
             balRef,
-            {'balanceVnd': current, 'updatedAt': FieldValue.serverTimestamp()},
+            {'balanceVnd': current, 'updatedAt': serverStamp},
             SetOptions(merge: true));
         tx.set(existingRef, {
           'kind': kind,
@@ -1273,7 +1246,7 @@ class FamilyApi {
           'previousBalanceVnd':before,
           'remainingBalanceVnd': current,
           'status': 'posted',
-          'createdAt': FieldValue.serverTimestamp(),
+          'createdAt': serverStamp,
           'createdBy': actor
         });
         tx.set(
@@ -1312,7 +1285,7 @@ class FamilyApi {
     final partyRef =
         _doc(kind == 'purchase' ? 'suppliers' : 'customers', party);
     final gross = lines.fold<int>(0, (s, l) => s + (l['total'] as int));
-    return db.runTransaction((tx) async {
+    return FamilyServer.runTransaction((tx) async {
       final old = await tx.get(dref);
       if (old.exists)
         return {'id': id, 'alreadyPosted': true, ...?old.data()?['summary']};
@@ -1384,12 +1357,17 @@ class FamilyApi {
       }
       final due = kind == 'sale' ? orderGross([gross - discount,surcharge]) - paid : gross + fee - discount - paid;
       for (final i in ids) tx.set(_doc('stock', i), stock[i]!);
+      if(kind=='purchase') {
+        for(final e in _purchasePriceUpdates(lines).entries) {
+          tx.set(_doc('products',e.key),e.value,SetOptions(merge:true));
+        }
+      }
       final oldBalance = _int(bal.data()?['balanceVnd'] ?? 0, 'Công nợ');
       tx.set(
           bref,
           {
             'balanceVnd': oldBalance + due,
-            'updatedAt': FieldValue.serverTimestamp()
+            'updatedAt': serverStamp
           },
           SetOptions(merge: true));
       final summary = {
@@ -1413,7 +1391,7 @@ class FamilyApi {
         'status': 'posted',
         'stockVersions': {for (final i in ids) i: stock[i]!['version']},
         'createdBy': uid,
-        'createdAt': FieldValue.serverTimestamp(),
+        'createdAt': serverStamp,
         'summary': summary
       });
       return {'id': id, 'alreadyPosted': false, ...summary};
@@ -1435,7 +1413,7 @@ class FamilyApi {
     }
     final returnedRef = _doc('documents', id);
     final originalRef = _doc('documents', originalId);
-    return db.runTransaction((tx) async {
+    return FamilyServer.runTransaction((tx) async {
       final prior = await tx.get(returnedRef);
       if (prior.exists) {
         return {'id': id, 'alreadyPosted': true, ...?prior.data()};
@@ -1569,21 +1547,21 @@ class FamilyApi {
           'valueVnd':
               _int(old['valueVnd'] ?? 0, 'Giá trị tồn') + delta['valueVnd']!,
           'version': _int(old['version'] ?? 0, 'Phiên bản tồn') + 1,
-          'updatedAt': FieldValue.serverTimestamp(),
+          'updatedAt': serverStamp,
         });
       }
       tx.update(originalRef, {
         'returnedMilli': newReturned,
         'restockedMilli': newRestocked,
         'dueVnd': currentDue - dueReduction,
-        'updatedAt': FieldValue.serverTimestamp(),
+        'updatedAt': serverStamp,
       });
       if (dueReduction > 0) {
         tx.set(
             balanceRef,
             {
               'balanceVnd': currentBalance - dueReduction,
-              'updatedAt': FieldValue.serverTimestamp(),
+              'updatedAt': serverStamp,
             },
             SetOptions(merge: true));
       }
@@ -1600,7 +1578,7 @@ class FamilyApi {
         'cogsReversedVnd': cogsReversed,
         'status': 'posted',
         'createdBy': uid,
-        'createdAt': FieldValue.serverTimestamp(),
+        'createdAt': serverStamp,
       });
       tx.set(
           _doc('notifications', '${id}_created'),
@@ -1628,7 +1606,7 @@ class FamilyApi {
     }
     final returnedRef = _doc('documents', id);
     final originalRef = _doc('documents', originalId);
-    return db.runTransaction((tx) async {
+    return FamilyServer.runTransaction((tx) async {
       final prior = await tx.get(returnedRef);
       if (prior.exists)
         return {'id': id, 'alreadyPosted': true, ...?prior.data()};
@@ -1720,20 +1698,20 @@ class FamilyApi {
           'qtyMilli': qty - returning,
           'valueVnd': value - removedValue,
           'version': _int(old['version'] ?? 0, 'Phiên bản tồn') + 1,
-          'updatedAt': FieldValue.serverTimestamp(),
+          'updatedAt': serverStamp,
         });
       }
       tx.update(originalRef, {
         'returnedMilli': newReturned,
         'dueVnd': currentDue - dueReduction,
-        'updatedAt': FieldValue.serverTimestamp()
+        'updatedAt': serverStamp
       });
       if (dueReduction > 0)
         tx.set(
             balanceRef,
             {
               'balanceVnd': currentBalance - dueReduction,
-              'updatedAt': FieldValue.serverTimestamp()
+              'updatedAt': serverStamp
             },
             SetOptions(merge: true));
       final profitAdjustment = refund - inventoryValueRemoved;
@@ -1751,7 +1729,7 @@ class FamilyApi {
         'profitAdjustmentVnd': profitAdjustment,
         'status': 'posted',
         'createdBy': uid,
-        'createdAt': FieldValue.serverTimestamp(),
+        'createdAt': serverStamp,
       });
       tx.set(
           _doc('notifications', '${id}_created'),
@@ -1769,12 +1747,15 @@ class FamilyApi {
     });
   }
 
-  static String _jsonReady(Map<String, dynamic> d) =>
-      const JsonEncoder.withIndent('  ').convert(d.map((k, v) => MapEntry(
-          k, v is Timestamp ? v.toDate().toUtc().toIso8601String() : v)));
+  static dynamic _backupValue(dynamic value) {
+    if(value is Timestamp)return value.toDate().toUtc().toIso8601String();
+    if(value is Map)return value.map((k,v)=>MapEntry(k.toString(),_backupValue(v)));
+    if(value is List)return value.map(_backupValue).toList();
+    return value;
+  }
   static Future<String> exportJson() async {
     final result = <String, dynamic>{
-      'schemaVersion': 2,
+      'schemaVersion': 3,
       'exportedAt': DateTime.now().toUtc().toIso8601String(),
       'householdId': household
     };
@@ -1787,15 +1768,19 @@ class FamilyApi {
       'documents',
       'orders',
       'deliverySchedules',
-      'notifications'
+      'notifications',
+      'cashFunds',
+      'cashJournal',
+      'priceHistory',
+      'growthTargets',
+      'entries'
     ]) {
       final s =
           await collection(name).get(const GetOptions(source: Source.server));
       result[name] = s.docs
           .map((d) => {
                 'id': d.id,
-                ...d.data().map((k, v) => MapEntry(k,
-                    v is Timestamp ? v.toDate().toUtc().toIso8601String() : v))
+                ...Map<String,dynamic>.from(_backupValue(d.data()) as Map)
               })
           .toList();
     }

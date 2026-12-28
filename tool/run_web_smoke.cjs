@@ -25,7 +25,7 @@ const server = http.createServer((req,res)=>{
   await new Promise((resolve,reject)=>{server.once('error',reject);server.listen(0,'127.0.0.1',resolve);});
   let browser;
   try {
-    browser = await browserType.launch({headless:true});
+    browser = await browserType.launch({headless:true,...(process.env.SMOKE_CHROMIUM_PATH?{executablePath:process.env.SMOKE_CHROMIUM_PATH}:{})});
     const page = await browser.newPage();
     const origin = 'http://127.0.0.1:'+server.address().port;
     await page.addInitScript(()=>{window.familyappSmokeReport = message => {window.__smokeResult = message;};});

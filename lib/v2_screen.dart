@@ -876,6 +876,7 @@ class _BookkeepingState extends State<BookkeepingScreen> {
           const SizedBox(height: 6),
           const Text('Thanh toán', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800)),
           const SizedBox(height: 8),
+          if (widget.editOrderId!=null) const Padding(padding:EdgeInsets.only(bottom:6), child:Text('Chênh lệch tiền đã thu khi sửa đơn được ghi vào quỹ tài khoản đang thao tác. Chỉ sửa khi đã thực thu hoặc hoàn tiền tương ứng.')),
           FieldCaption(label: kind == 'sale' ? 'Khách đã trả (đ)' : 'Đã trả nhà cung cấp (đ)', child: TextField(
               controller: paid,
               keyboardType: TextInputType.number, inputFormatters: const [MoneyInput()],

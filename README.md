@@ -1,3 +1,9 @@
+# FamilyApp 9.9.9 · Build 999 — Bản bàn giao cuối
+
+**Đọc [README_9.9.9_FINAL.md](README_9.9.9_FINAL.md) trước khi triển khai.** Hướng dẫn này thay thế các hướng dẫn cũ, nhất là Firebase Functions + Rules.
+
+---
+
 # FamilyApp v0.1.18
 
 Hướng dẫn bản mới nhất: [README_FIX_0.1.18.md](README_FIX_0.1.18.md). Phần dưới là tài liệu MVP lịch sử.

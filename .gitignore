@@ -43,3 +43,11 @@ app.*.map.json
 /android/app/debug
 /android/app/profile
 /android/app/release
+
+# Firebase local dependencies and emulator outputs
+/functions/node_modules/
+/.firebase/
+firebase-debug.log*
+firestore-debug.log*
+ui-debug.log*
+functions/.secret.local

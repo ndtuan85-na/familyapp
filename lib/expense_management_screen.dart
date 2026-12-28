@@ -102,7 +102,7 @@ class _ExpenseManagementScreenState extends State<ExpenseManagementScreen> {
               const Align(
                 alignment: Alignment.centerLeft,
                 child: Text(
-                    'Ghi phí xe, ship và chi phí chung. Không ghi lại khoản đã có trong phiếu nhập hoặc phiếu trả nợ.'),
+                    'Ghi phí xe, ship và chi phí chung đã thực trả. Khoản này tự ghi chi vào quỹ tài khoản đang đăng nhập. Không ghi lại khoản đã có trong phiếu nhập hoặc phiếu trả nợ.'),
               ),
               const SizedBox(height: 12),
               FieldCaption(label: 'Loại chi phí', child: DropdownButtonFormField<String>(

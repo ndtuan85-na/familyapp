@@ -2,6 +2,7 @@
 import 'dart:js_interop';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
+import 'package:cloud_functions/cloud_functions.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/widgets.dart';
 import 'package:seafood_family_app/cloud_sync.dart';
@@ -23,6 +24,7 @@ Future<void> main() async {
       apiKey: 'fake-api-key', appId: '1:123456789:web:0123456789abcdef',
       messagingSenderId: '123456789', projectId: 'demo-familyapp'));
     await FirebaseAuth.instance.useAuthEmulator('127.0.0.1', 9099);
+    FirebaseFunctions.instance.useFunctionsEmulator('127.0.0.1', 5001);
     FirebaseFirestore.instance.useFirestoreEmulator('127.0.0.1', 8080);
     final sync = CloudSync.instance;
     sync.ready = true;

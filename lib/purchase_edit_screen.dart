@@ -116,6 +116,7 @@ class _PurchaseEditScreenState extends State<PurchaseEditScreen> {
           const SizedBox(height:8),
           FieldCaption(label: 'Giảm giá nhập (đ)', child: TextField(controller:discount,enabled:!saving,keyboardType: TextInputType.number, inputFormatters: const [MoneyInput()],decoration:const InputDecoration(),onChanged:(_)=>setState((){}))),
           const SizedBox(height:8),
+          const Text('Chênh lệch tiền trả khi sửa phiếu được ghi vào quỹ tài khoản đang thao tác. Kiểm tra khoản thực trả hoặc nhận lại trước khi lưu.'),
           FieldCaption(label: 'Đã trả NCC khi nhập (đ)', child: TextField(controller:paid,enabled:!saving,keyboardType: TextInputType.number, inputFormatters: const [MoneyInput()],decoration:const InputDecoration())),
           const SizedBox(height:12),
           Text('Tổng tiền sau sửa: ${total==null?"—":NumberFormat.decimalPattern('vi_VN').format(total)} đ',style:const TextStyle(fontWeight:FontWeight.w700)),
