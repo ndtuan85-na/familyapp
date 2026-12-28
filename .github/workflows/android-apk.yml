@@ -21,9 +21,8 @@ jobs:
         with:
           node-version: '22'
 
-      - name: Run ledger tests
-        working-directory: functions
-        run: node --test
+      - name: Run PWA and contact tests
+        run: node --test tool/pwa_update_test.cjs tool/contact_picker_test.cjs
 
       - name: Test local SQLite schema
         run: |

@@ -1,3 +1,5 @@
+> Bản cũ dùng Functions, chỉ đọc để đối chiếu; bản Spark xem KIEM_THU_SPARK.md.
+
 # Biên bản kiểm thử bản bàn giao 9.9.9+999
 
 Ngày 28/12/2026. Mã nguồn gốc R3, SHA256 `0ea8147ac7ba7a54b197c6f2b075f92a6776517b68bad2025f88a41eedb7657c`.

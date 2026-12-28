@@ -1,31 +1,69 @@
 rules_version = '2';
 service cloud.firestore {
  match /databases/{database}/documents {
+  function signedIn() { return request.auth != null; }
   function isMember(hid) {
-   return request.auth != null && exists(/databases/$(database)/documents/members/$(request.auth.uid))
+   return signedIn() && exists(/databases/$(database)/documents/members/$(request.auth.uid))
       && get(/databases/$(database)/documents/members/$(request.auth.uid)).data.householdId == hid;
   }
+  function marker(hid) { return /databases/$(database)/documents/households/$(hid)/system/sparkRevision; }
+  function advancing(hid) {
+   return getAfter(marker(hid)).data.actor == request.auth.uid
+      && getAfter(marker(hid)).data.at == request.time
+      && nonnegative(getAfter(marker(hid)).data.version) && getAfter(marker(hid)).data.version > 0;
+  }
+  function nonnegative(n) { return n is int && n >= 0 && n <= 9007199254740991; }
+  function stockValid(hid) {
+   let n = request.resource.data;
+   return nonnegative(n.qtyMilli) && nonnegative(n.valueVnd) && nonnegative(n.version)
+     && nonnegative(n.reservedMilli) && n.holds is map
+     && (!exists(marker(hid)) || n.reservedMilli <= n.qtyMilli ||
+       (resource != null && n.reservedMilli - n.qtyMilli <= resource.data.get('reservedMilli',0) - resource.data.get('qtyMilli',0)));
+  }
   match /members/{uid} {
-   allow read: if request.auth != null && request.auth.uid == uid;
+   allow get: if signedIn() && (request.auth.uid == uid || isMember(resource.data.householdId));
+   allow list: if signedIn() && isMember(resource.data.householdId);
    allow write: if false;
+  }
+  match /households/{hid}/system/sparkRevision {
+   allow read: if isMember(hid);
+   allow create: if isMember(hid) && advancing(hid) && request.resource.data.version == 1 && request.resource.data.keys().hasOnly(['version','actor','at','conflicts']);
+   allow update: if isMember(hid) && advancing(hid) && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['version','actor','at']);
   }
   match /households/{hid}/{collection}/{docId} {
    allow read: if isMember(hid) && collection in ['products','customers','suppliers','stock','balances','documents','orders','notifications','deliverySchedules','entries','cashFunds','cashJournal','priceHistory','growthTargets'];
-   // Sensitive records may only change via the authoritative Functions.
+   allow create, update: if collection in ['products','customers','suppliers','documents','orders','deliverySchedules','balances'] && isMember(hid) && advancing(hid)
+      && (collection != 'balances' || nonnegative(request.resource.data.balanceVnd))
+      && (collection != 'products' || resource == null || request.resource.data.baseUnit == resource.data.baseUnit);
+   allow create, update: if isMember(hid) && collection == 'stock' && advancing(hid) && stockValid(hid);
+   allow delete: if isMember(hid) && advancing(hid) && (collection in ['products','customers','suppliers'] ||
+      (collection == 'stock' && resource.data.get('qtyMilli',0)==0 && resource.data.get('reservedMilli',0)==0) ||
+      (collection == 'balances' && resource.data.get('balanceVnd',0)==0));
+   allow create, update: if isMember(hid) && collection == 'cashFunds' && advancing(hid)
+      && request.resource.data.balance is int && request.resource.data.balance >= -9007199254740991
+      && request.resource.data.balance <= 9007199254740991 && request.resource.data.owner is string
+      && (resource == null ? docId == 'person_' + request.resource.data.owner :
+            request.resource.data.owner == resource.data.owner)
+      && get(/databases/$(database)/documents/members/$(request.resource.data.owner)).data.householdId == hid;
+   allow create: if isMember(hid) && collection == 'cashJournal' && advancing(hid)
+      && request.resource.data.actor == request.auth.uid && request.resource.data.at == request.time
+      && nonnegative(request.resource.data.amount) && request.resource.data.amount > 0;
+   allow create: if isMember(hid) && collection == 'priceHistory' && advancing(hid)
+      && request.resource.data.actor == request.auth.uid && request.resource.data.at == request.time
+      && request.resource.data.before is map && request.resource.data.after is map;
    allow create, update: if isMember(hid) && collection == 'growthTargets'
-      && docId.matches('^[0-9]{4}-[0-9]{2}$')
+      && docId.matches('^[0-9]{4}-(0[1-9]|1[0-2])$')
       && request.resource.data.keys().hasOnly(['revenue','profit','orders','actor','at'])
       && request.resource.data.actor == request.auth.uid
-      && request.resource.data.revenue is int && request.resource.data.revenue >= 0
-      && request.resource.data.profit is int && request.resource.data.profit >= 0
-      && request.resource.data.orders is int && request.resource.data.orders >= 0
-      && request.resource.data.at == request.time;
+      && nonnegative(request.resource.data.revenue) && nonnegative(request.resource.data.profit)
+      && nonnegative(request.resource.data.orders) && request.resource.data.at == request.time;
+   allow create: if isMember(hid) && collection == 'notifications' && advancing(hid)
+      && request.resource.data.createdBy == request.auth.uid && request.resource.data.createdAt == request.time;
    allow update: if isMember(hid) && collection == 'notifications'
      && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['readBy'])
      && request.resource.data.readBy is list
      && request.auth.uid in request.resource.data.readBy
      && request.resource.data.readBy.toSet() == resource.data.get('readBy', []).toSet().union([request.auth.uid].toSet());
-   // Legacy local entries are not used to post v2 ledger; retain sync access.
    allow create, update: if isMember(hid) && collection == 'entries' && (resource == null || request.resource.data == resource.data) && docId.matches('^[A-Za-z0-9_-]{1,150}$');
   }
  }

@@ -20,19 +20,17 @@ jobs:
           channel: stable
           flutter-version: "3.50.4"
           cache: true
-      - run: npm ci --prefix functions
-      - name: Run all Node unit tests
-        run: npm test --prefix functions
       - run: flutter pub get
       - run: bash tool/prepare_sqlite_web.sh
       - run: flutter build web --release --target tool/firebase_smoke.dart --base-href /familyapp/ --output build/firebase-smoke
       - name: Install test tools
         run: |
-          npm install --prefix "$RUNNER_TEMP/familyapp-test" --no-save playwright@1.56.1 firebase-tools@14.22.0
+          npm install --prefix "$RUNNER_TEMP/familyapp-test" --no-save playwright@1.56.1 firebase-tools@14.22.0 firebase@11.10.0
           "$RUNNER_TEMP/familyapp-test/node_modules/.bin/playwright" install --with-deps chromium
       - name: Isolated auth and Firestore integration test
         run: |
+          export NODE_PATH="$RUNNER_TEMP/familyapp-test/node_modules"
           export SMOKE_PLAYWRIGHT="$RUNNER_TEMP/familyapp-test/node_modules/playwright"
           export SMOKE_DIR=build/firebase-smoke
           export SMOKE_PHASES=firebase
-          "$RUNNER_TEMP/familyapp-test/node_modules/.bin/firebase" emulators:exec --project demo-familyapp --config firebase.emulator.json --only auth,firestore,functions "node tool/final_emulator_test.cjs && node tool/seed_emulator.cjs && node tool/run_web_smoke.cjs"
+          "$RUNNER_TEMP/familyapp-test/node_modules/.bin/firebase" emulators:exec --project demo-familyapp --config firebase.emulator.json --only auth,firestore "node tool/spark_rules_test.cjs && node tool/seed_emulator.cjs && node tool/run_web_smoke.cjs"

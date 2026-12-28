@@ -71,13 +71,13 @@ class _GrowthDashboardState extends State<GrowthDashboard>{
         final names=['Doanh thu','Lợi nhuận tạm tính','Đơn đã giao'];
         final keys=['revenue','profit','orders'];
         return Card(child:Padding(padding:const EdgeInsets.all(12),child:Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
-          Row(children:[Expanded(child:Text('Mục tiêu $key',style:const TextStyle(fontWeight:FontWeight.bold))),IconButton(icon:const Icon(Icons.edit),onPressed:()=>editTarget(key,targets))]),
+          Row(children:[Expanded(child:Text('Mục tiêu $key',style:const TextStyle(fontWeight:FontWeight.bold))),IconButton(icon:const Icon(Icons.edit),onPressed:t.hasError||!t.hasData?null:()=>editTarget(key,targets))]),
           for(var i=0;i<keys.length;i++) ...[
             Text(names[i]),
             Text(amount(targets[keys[i]])>0?'${i==2?actual[i]:money(actual[i])} / ${i==2?amount(targets[keys[i]]):money(amount(targets[keys[i]]))} · ${(100*actual[i]/amount(targets[keys[i]])).toStringAsFixed(1)}%':'Chưa đặt mục tiêu'),
             if(amount(targets[keys[i]])>0)LinearProgressIndicator(value:(actual[i]/amount(targets[keys[i]])).clamp(0.0,1.0).toDouble()),
             const SizedBox(height:12),
-          ],if(t.hasError)Text('Không đọc được mục tiêu: ${t.error}')
+          ],if(t.hasError)Text('Chưa đọc được mục tiêu. Hãy kiểm tra mạng và quyền đồng bộ.')
         ])));
       }),
       for(final e in {'Doanh thu':total[0],'Giá vốn':total[1],'Chi phí ghi nhận':total[2],'Điều chỉnh giá vốn trả NCC':purchaseAdjustment,'Lợi nhuận tạm tính':total[0]-total[1]-total[2]+purchaseAdjustment}.entries)Card(child:ListTile(title:Text(e.key),subtitle:Text(money(e.value),style:const TextStyle(fontSize:20,fontWeight:FontWeight.bold)))),
@@ -85,7 +85,7 @@ class _GrowthDashboardState extends State<GrowthDashboard>{
       for(final e in buckets.entries)Padding(padding:const EdgeInsets.symmetric(vertical:6),child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[Text('${e.key}: ${money(e.value[0])}'),LinearProgressIndicator(value:(e.value[0]/max).clamp(0.0,1.0).toDouble()),Text('Lợi nhuận tạm tính: ${money(e.value[0]-e.value[1]-e.value[2]+(adjustments[e.key]??0))}')])),
       const SizedBox(height:16),const Text('Dòng tiền thực tế từ sổ quỹ',style:TextStyle(fontWeight:FontWeight.bold)),
       StreamBuilder<QuerySnapshot<Map<String,dynamic>>>(stream:FamilyApi.collection('cashJournal').where('at',isGreaterThanOrEqualTo:Timestamp.fromDate(DateTime(now.year,now.month-months+1))).snapshots(),builder:(context,j){
-        if(j.hasError)return Text('Không đọc được dòng tiền: ${j.error}');
+        if(j.hasError)return Text('Chưa đọc được dòng tiền. Kiểm tra mạng và quyền đồng bộ.');
         if(!j.hasData)return const LinearProgressIndicator();
         final byMonth={for(final k in buckets.keys)k:[0,0]};
         for(final d in j.data!.docs){

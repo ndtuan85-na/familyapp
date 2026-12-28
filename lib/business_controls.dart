@@ -1,7 +1,6 @@
 import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-import 'package:cloud_functions/cloud_functions.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:intl/intl.dart';
 import 'package:uuid/uuid.dart';
@@ -82,7 +81,7 @@ class _BusinessControlsState extends State<BusinessControls>{
         await prefs.remove(pendingKey);
         if(ctx.mounted)Navigator.pop(ctx);
       }catch(e){
-        if(e is FirebaseFunctionsException && ['failed-precondition','invalid-argument','permission-denied','unauthenticated'].contains(e.code) && !e.toString().contains('Mã giao dịch đã dùng')){
+        if((e is StateError || (e is FirebaseException && ['failed-precondition','invalid-argument','permission-denied','unauthenticated'].contains(e.code))) && !e.toString().contains('Mã giao dịch đã dùng') && !e.toString().contains('Chưa rõ kết quả')){
           await prefs.remove(pendingKey);pending=null;key=const Uuid().v4();
         }
         if(ctx.mounted)refresh((){busy=false;error='Chưa xác nhận: $e. Nếu chưa rõ kết quả, thử lại cùng nội dung.';});
@@ -93,9 +92,9 @@ class _BusinessControlsState extends State<BusinessControls>{
   @override Widget build(BuildContext context)=>Scaffold(appBar:AppBar(title:const Text('Sổ quỹ và lịch sử giá')),body:ListView(padding:const EdgeInsets.all(16),children:[
     const Text('Mọi khoản thu, chi từ chứng từ mới tự ghi theo tài khoản thao tác. Số dư âm nghĩa là đã chi nhiều hơn tiền ghi nhận; nhập số dư đầu kỳ sau đối chiếu.'),
     OutlinedButton.icon(onPressed:choosePeriod,icon:const Icon(Icons.date_range),label:Text('${DateFormat('dd/MM/yyyy').format(period.start)} – ${DateFormat('dd/MM/yyyy').format(period.end)}')),
-    FutureBuilder(future:initialized,builder:(context,s)=>s.hasError?ListTile(title:Text('Chưa tạo được quỹ: ${s.error}'),trailing:IconButton(onPressed:()=>setState(()=>initialized=FamilyServer.call('initCashFunds',{'householdId':root.id,'actor':actor})),icon:const Icon(Icons.refresh))):s.connectionState==ConnectionState.waiting?const LinearProgressIndicator():const SizedBox.shrink()),
+    FutureBuilder(future:initialized,builder:(context,s)=>s.hasError?ListTile(title:Text('Chưa kết nối được sổ quỹ. Kiểm tra mạng; nếu vẫn lỗi, quản trị viên cần cập nhật Firestore Rules bản miễn phí.'),trailing:IconButton(onPressed:()=>setState(()=>initialized=FamilyServer.call('initCashFunds',{'householdId':root.id,'actor':actor})),icon:const Icon(Icons.refresh))):s.connectionState==ConnectionState.waiting?const LinearProgressIndicator():const SizedBox.shrink()),
     StreamBuilder<QuerySnapshot<Map<String,dynamic>>>(stream:root.collection('cashFunds').snapshots(),builder:(context,s){
-      if(s.hasError)return Text('${s.error}');if(!s.hasData)return const CircularProgressIndicator();
+      if(s.hasError)return const Text('Chưa tải được dữ liệu. Kiểm tra mạng và quyền đồng bộ.');if(!s.hasData)return const CircularProgressIndicator();
       final funds=s.data!.docs; final names={for(final f in funds)f.id:'${f.data()['name']}'};
       final own=funds.where((f)=>f.data()['owner']==actor);
       return Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
@@ -108,7 +107,7 @@ class _BusinessControlsState extends State<BusinessControls>{
           for(final f in funds)DropdownMenuItem(value:f.id,child:Text('${f.data()['name']}',overflow:TextOverflow.ellipsis))
         ],onChanged:(v)=>setState(()=>selectedFund=v??'all')),
         StreamBuilder<QuerySnapshot<Map<String,dynamic>>>(stream:history('cashJournal').snapshots(),builder:(context,j){
-          if(j.hasError)return Text('${j.error}');if(!j.hasData)return const LinearProgressIndicator();
+          if(j.hasError)return const Text('Chưa tải được nhật ký. Kiểm tra mạng và quyền đồng bộ.');if(!j.hasData)return const LinearProgressIndicator();
           final entries=j.data!.docs.where((d)=>selectedFund=='all'||d.data()['from']==selectedFund||d.data()['to']==selectedFund).toList();
           var incoming=0,outgoing=0;
           for(final d in entries){final r=d.data();if(selectedFund=='all'&&r['kind']=='transfer')continue;
@@ -128,7 +127,7 @@ class _BusinessControlsState extends State<BusinessControls>{
     const Divider(),const Text('Lịch sử giá theo kỳ',style:TextStyle(fontWeight:FontWeight.bold)),
     TextField(decoration:const InputDecoration(hintText:'Tìm tên hoặc mã mặt hàng',prefixIcon:Icon(Icons.search)),onChanged:(v)=>setState(()=>priceSearch=v.trim().toLowerCase())),
     StreamBuilder<QuerySnapshot<Map<String,dynamic>>>(stream:history('priceHistory').snapshots(),builder:(context,s)=>Column(children:[
-      if(s.hasError)Text('${s.error}'),for(final d in (s.data?.docs??[]).where((d)=>priceSearch.isEmpty||'${d.data()['productName']} ${d.data()['productId']}'.toLowerCase().contains(priceSearch)))Builder(builder:(context){
+      if(s.hasError)const Text('Chưa tải được dữ liệu. Kiểm tra mạng và quyền đồng bộ.'),for(final d in (s.data?.docs??[]).where((d)=>priceSearch.isEmpty||'${d.data()['productName']} ${d.data()['productId']}'.toLowerCase().contains(priceSearch)))Builder(builder:(context){
         final r=d.data(),before=Map<String,dynamic>.from(d.data()['before'] as Map? ?? {}),after=Map<String,dynamic>.from(d.data()['after'] as Map? ?? {});
         String val(String k,dynamic v)=>v==null?'—':k=='retailThresholdMilli'&&v is num?'${v/1000}':v is num?money(v):'$v';
         return Card(child:ListTile(title:Text('${r['productName']??r['productId']}'),subtitle:Text('${when(r['at'])} · ${r['actor']==actor?'Bạn':'Thành viên khác'}\n${r['source']??'Bản cũ'}\n${after.keys.map((k)=>'${label(k)}: ${val(k,before[k])} → ${val(k,after[k])}').join('\n')}')));

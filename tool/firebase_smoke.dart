@@ -2,13 +2,13 @@
 import 'dart:js_interop';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
-import 'package:cloud_functions/cloud_functions.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/widgets.dart';
 import 'package:seafood_family_app/cloud_sync.dart';
 import 'package:seafood_family_app/database_factory.dart';
 import 'package:seafood_family_app/store.dart';
 import 'package:seafood_family_app/v2_api.dart';
+import 'package:seafood_family_app/server_transaction.dart';
 
 @JS('familyappSmokeReport')
 external void report(JSString message);
@@ -24,7 +24,6 @@ Future<void> main() async {
       apiKey: 'fake-api-key', appId: '1:123456789:web:0123456789abcdef',
       messagingSenderId: '123456789', projectId: 'demo-familyapp'));
     await FirebaseAuth.instance.useAuthEmulator('127.0.0.1', 9099);
-    FirebaseFunctions.instance.useFunctionsEmulator('127.0.0.1', 5001);
     FirebaseFirestore.instance.useFirestoreEmulator('127.0.0.1', 8080);
     final sync = CloudSync.instance;
     sync.ready = true;
@@ -191,6 +190,22 @@ Future<void> main() async {
     check((await balance.doc('supplier_s1').get()).data()?['balanceVnd']==discountDebtBefore+65000,'Edited purchase discount adjusts debt');
     await FamilyApi.returnPurchase({'idempotencyKey':'discount_return_test','originalId':'discount_purchase_test_posted','lines':[{'index':0,'quantityMilli':1000}]});
     check((await balance.doc('supplier_s1').get()).data()?['balanceVnd']==discountDebtBefore,'Return uses discounted original cost');
+    await FamilyServer.call('initCashFunds',{});
+    final own=FamilyApi.collection('cashFunds').doc('person_$secondUid');
+    final partner=FamilyApi.collection('cashFunds').doc('person_$firstUid');
+    final ownBefore=(await own.get()).data()!['balance'] as int;
+    final partnerBefore=(await partner.get()).data()!['balance'] as int;
+    check((await FamilyApi.collection('cashJournal').get()).docs.isNotEmpty,'Automatic cash ledger');
+    check((await FamilyApi.collection('priceHistory').get()).docs.isNotEmpty,'Price history created');
+    final topup={'id':'test_topup','kind':'in','from':'','to':own.id,'amount':1000000,'note':'Demo'};
+    await FamilyServer.call('cashOperation',topup);
+    final transfer={'id':'test_transfer','kind':'transfer','from':own.id,'to':partner.id,'amount':10000,'note':'Demo'};
+    await FamilyServer.call('cashOperation',transfer);
+    await FamilyServer.call('cashOperation',transfer);
+    check((await own.get()).data()!['balance']==ownBefore+990000,'Transfer debits once');
+    check((await partner.get()).data()!['balance']==partnerBefore+10000,'Transfer credits once');
+    await FamilyApi.collection('growthTargets').doc('2026-12').set({'revenue':100000,'profit':20000,'orders':10,'actor':secondUid,'at':FieldValue.serverTimestamp()});
+    check((await FamilyApi.collection('growthTargets').doc('2026-12').get()).data()?['orders']==10,'Goal saved');
     var denied = false;
     try {
       await FirebaseFirestore.instance.collection('households').doc('other_household').collection('stock').doc('p1').get(const GetOptions(source: Source.server));

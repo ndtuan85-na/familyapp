@@ -27,6 +27,22 @@ const server = http.createServer((req,res)=>{
   try {
     browser = await browserType.launch({headless:true,...(process.env.SMOKE_CHROMIUM_PATH?{executablePath:process.env.SMOKE_CHROMIUM_PATH}:{})});
     const page = await browser.newPage();
+    // Optional offline CDN fixtures for restricted test networks; only the
+    // exact SDK assets and local CanvasKit are served, never a backend.
+    if(process.env.SMOKE_OFFLINE_CDN){
+      await page.route('https://www.gstatic.com/**',async route=>{
+        const url=new URL(route.request().url());
+        let file;
+        if(/^\/firebasejs\/11\.9\.1\/firebase-(app|auth|firestore)\.js$/.test(url.pathname)){
+          file=path.join(process.env.SMOKE_OFFLINE_CDN,path.basename(url.pathname));
+        }else if(url.pathname.startsWith('/flutter-canvaskit/')){
+          const rel=url.pathname.split('/').slice(3).join('/');
+          if(['canvaskit.js','canvaskit.wasm','chromium/canvaskit.js','chromium/canvaskit.wasm'].includes(rel))file=path.join(root,'canvaskit',rel);
+        }
+        if(file&&fs.existsSync(file))return route.fulfill({path:file,contentType:mime[path.extname(file)],headers:{'Access-Control-Allow-Origin':'*'}});
+        return route.abort();
+      });
+    }
     const origin = 'http://127.0.0.1:'+server.address().port;
     await page.addInitScript(()=>{window.familyappSmokeReport = message => {window.__smokeResult = message;};});
     page.on('pageerror', error=>console.error('Browser error:',error.message));
