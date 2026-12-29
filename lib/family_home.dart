@@ -1,4 +1,5 @@
 import 'stock_alert_screen.dart';
+import 'internal_use_screen.dart';
 import 'stock_alerts.dart';
 import 'business_controls.dart';
 import 'growth_dashboard.dart';
@@ -180,6 +181,7 @@ class _FamilyHomeScreenState extends State<FamilyHomeScreen> with WidgetsBinding
     _tile('Phiếu nhập', 'Đã nhập, sửa phiếu, trả hàng NCC', Icons.move_to_inbox_outlined, const OrderManagementScreen(initialKind: 'purchase')),
     _tile('Đơn bán & giao hàng', 'Chưa giao, đã giao, quá hẹn · xuất danh sách', Icons.local_shipping_outlined, const OrderManagementScreen(initialKind: 'sale')),
     _tile('Xem đơn chưa giao', 'Xem gọn theo khách · xuất Excel · soạn hàng', Icons.list_alt, const SalesDeliveryScreen(pendingOnly: true)),
+    _tile('Xuất dùng / biếu tặng', 'Hàng gia đình dùng hoặc cho biếu', Icons.volunteer_activism_outlined, const InternalUseScreen()),
     _heading('Lịch giao & lịch sử'),
     _tile('Lịch hẹn riêng', 'Nhắc hẹn cho khách, không thay thế đơn bán', Icons.calendar_month_outlined, const DeliveryPlannerScreen()),
     _tile('Sổ chứng từ / hoàn hàng', 'Lịch sử nhập xuất, trả hàng', Icons.receipt_long_outlined, const LedgerScreen()),
@@ -190,7 +192,7 @@ class _FamilyHomeScreenState extends State<FamilyHomeScreen> with WidgetsBinding
     _heading('Kho hàng'),
     _tile('Cảnh báo kho hàng', 'Sắp hết · hết hàng · tồn lâu', Icons.warning_amber_rounded, const StockAlertScreen()),
     _tile('Nhập – xuất – tồn', 'Tổng hợp theo kỳ, xuất CSV mở bằng Excel', Icons.analytics_outlined, const InventoryReportScreen()),
-    _tile('Bảng giá', 'Tra cứu và cập nhật giá bán', Icons.price_change_outlined, const PriceListScreen()),
+    _tile('Xuất dùng / biếu tặng', 'Giảm tồn kho, không bán hàng', Icons.volunteer_activism_outlined, const InternalUseScreen()),
     _tile('Danh mục hải sản', 'Quản lý mặt hàng và đơn vị', Icons.inventory_2_outlined, const MasterDataScreen()),
     if (linked) _InventoryData(key: ValueKey('inv-${sync.currentUser!.uid}-${sync.householdId}'), householdId: sync.householdId!)
     else const Card(child: ListTile(title: Text('Đăng nhập để xem tồn kho chung'))),
@@ -229,7 +231,7 @@ class _FamilyHomeScreenState extends State<FamilyHomeScreen> with WidgetsBinding
 
   @override
   Widget build(BuildContext context) {
-    final body = switch (tab) {0 => _overview(), 1 => _orders(), 2 => _inventory(), 3 => const SizedBox.shrink(), _ => _more()};
+    final body = switch (tab) {0 => _overview(), 1 => _orders(), 2 => _inventory(), 3 => const SizedBox.shrink(), 4 => const SizedBox.shrink(), _ => _more()};
     return Scaffold(
       appBar: AppBar(
         titleSpacing: 12,
@@ -245,9 +247,9 @@ class _FamilyHomeScreenState extends State<FamilyHomeScreen> with WidgetsBinding
           IconButton(tooltip: 'Tài khoản', icon: const Icon(Icons.account_circle_outlined), onPressed: () => showFamilyAccount(context)),
         ],
       ),
-      body: SafeArea(top: false, bottom: false, child: tab == 3 ? Column(children:[
+      body: SafeArea(top: false, bottom: false, child: (tab == 3 || tab == 4) ? Column(children:[
         if(updateVersion!=null) Padding(padding:const EdgeInsets.symmetric(horizontal:12),child:_updateCard()),
-        Expanded(child:_debtTab()),
+        Expanded(child:tab==3?_debtTab():linked?PriceListScreen(key:ValueKey('price-${sync.currentUser!.uid}-${sync.householdId}'),embedded:true):Center(child:Column(mainAxisSize:MainAxisSize.min,children:[const Text('Đăng nhập để xem bảng giá.'),FilledButton(onPressed:()=>showFamilyAccount(context),child:const Text('Đăng nhập'))]))),
       ]) : ListView(
         key: ValueKey(tab),
         padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
@@ -265,8 +267,9 @@ class _FamilyHomeScreenState extends State<FamilyHomeScreen> with WidgetsBinding
         destinations: const [
           NavigationDestination(icon: Icon(Icons.dashboard_outlined), selectedIcon: Icon(Icons.dashboard), label: 'Tổng quan'),
           NavigationDestination(icon: ActivityBadge(section: 'orders', child: Icon(Icons.receipt_long_outlined)), selectedIcon: ActivityBadge(section: 'orders', child: Icon(Icons.receipt_long)), label: 'Phiếu'),
-          NavigationDestination(icon: Icon(Icons.inventory_2_outlined), selectedIcon: Icon(Icons.inventory_2), label: 'Kho'),
+          NavigationDestination(icon: ActivityBadge(section:'stock',child:Icon(Icons.inventory_2_outlined)), selectedIcon: ActivityBadge(section:'stock',child:Icon(Icons.inventory_2)), label: 'Kho'),
           NavigationDestination(icon: Icon(Icons.account_balance_wallet_outlined), selectedIcon: Icon(Icons.account_balance_wallet), label: 'Công nợ'),
+          NavigationDestination(icon: Icon(Icons.price_change_outlined), selectedIcon: Icon(Icons.price_change), label: 'Bảng giá'),
           NavigationDestination(icon: Icon(Icons.more_horiz), label: 'Thêm'),
         ],
       ),

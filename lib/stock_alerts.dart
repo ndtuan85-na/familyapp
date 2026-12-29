@@ -86,7 +86,7 @@ List<StockAlertRow> stockAlertRows({
   for (final doc in documents) {
     final kind = doc['kind'];
     if (doc['status'] != 'posted' ||
-        !['purchase','sale','saleReturn','purchaseReturn'].contains(kind)) continue;
+        !['purchase','sale','saleReturn','purchaseReturn','internalUse'].contains(kind)) continue;
     final date = dateOf(doc['createdAt']);
     final validDate = date != null && !date.isAfter(now);
     final lines = doc['lines'];

@@ -4,13 +4,13 @@ import unittest
 ROOT=Path(__file__).resolve().parents[1]
 def read(name):return (ROOT/name).read_text()
 class NavigationContract(unittest.TestCase):
-    def test_five_tabs_in_order_and_embedded_debt(self):
+    def test_six_tabs_in_order_and_embedded_debt(self):
         home=read('lib/family_home.dart')
         nav=home.split('destinations: const [',1)[1].split('],',1)[0]
-        labels=["label: 'Tổng quan'","label: 'Phiếu'","label: 'Kho'","label: 'Công nợ'","label: 'Thêm'"]
+        labels=["label: 'Tổng quan'","label: 'Phiếu'","label: 'Kho'","label: 'Công nợ'","label: 'Bảng giá'","label: 'Thêm'"]
         self.assertEqual([nav.index(x) for x in labels],sorted(nav.index(x) for x in labels))
-        self.assertIn('tab == 3 ? Column',home)
-        self.assertIn('Expanded(child:_debtTab())',home)
+        self.assertIn('(tab == 3 || tab == 4) ? Column',home)
+        self.assertIn('Expanded(child:tab==3?_debtTab()',home)
         self.assertIn('embedded: true',home)
         self.assertIn('onBalances: () => setState(() => tab = 3)',home)
         self.assertIn('return widget.embedded?content:Scaffold',read('lib/balance_screen.dart'))
@@ -20,7 +20,8 @@ class NavigationContract(unittest.TestCase):
         self.assertNotIn(" _tile('Công nợ'",more)
         self.assertIn('partnersOnly: true',more)
         self.assertIn('const _SettingsScreen()',more)
-        self.assertIn(" _tile('Bảng giá'",home.split('Widget _inventory()',1)[1].split('Widget _more()',1)[0])
+        self.assertIn('PriceListScreen(key:',home)
+        self.assertIn("_tile('Xuất dùng / biếu tặng'",home.split('Widget _inventory()',1)[1].split('Widget _more()',1)[0])
         settings=home.split('class _SettingsScreenState',1)[1].split('Widget _heading',1)[0]
         for token in ('exportBackupJson(await FamilyApi.exportJson())','BackupInspectionScreen()','PendingSyncScreen()','HomeScreen()','Cài lên iPhone'):
             self.assertIn(token,settings)

@@ -23,3 +23,13 @@ Future<void> exportPendingXlsx(String filename, Uint8List content) async {
   anchor.remove();
   Timer(const Duration(seconds: 30), () => html.Url.revokeObjectUrl(url));
 }
+
+Future<void> exportPriceFile(String filename,Uint8List bytes,String mime)async{
+  final blob=html.Blob([bytes],mime);
+  final url=html.Url.createObjectUrlFromBlob(blob);
+  final anchor=html.AnchorElement(href:url)..download=filename;
+  html.document.body?.append(anchor);
+  anchor.click();
+  anchor.remove();
+  Timer(const Duration(seconds:30),()=>html.Url.revokeObjectUrl(url));
+}

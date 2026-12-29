@@ -40,7 +40,26 @@ Uint8List pendingOrdersXlsx(List<PendingCustomerSummary> groups, {
     sheet.write('<row r="$row" ht="$height" customHeight="1">${cell('A',row,g.name,2)}${cell('B',row,items,2)}${cell('C',row,warning,2)}</row>');
   }
   sheet.write('</sheetData><autoFilter ref="A1:C${groups.length+1}"/></worksheet>');
-  return _storedZip({
+  return _workbook(sheet.toString(),'Đơn chưa giao');
+}
+
+/// Customer-facing price workbook; numbers remain real numeric Excel cells.
+Uint8List customerPricesXlsx(List<({String name,String unit,int? price,String note})> rows,{required bool wholesale}) {
+  String txt(String c,int r,String v,int style)=>'<c r="$c$r" s="$style" t="inlineStr"><is><t xml:space="preserve">${_xml(v)}</t></is></c>';
+  if(rows.length>=1048576)throw StateError('Danh sách vượt giới hạn dòng Excel.');
+  final sheet=StringBuffer('<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews><sheetFormatPr defaultRowHeight="23"/><cols><col min="1" max="1" width="38" customWidth="1"/><col min="2" max="2" width="12" customWidth="1"/><col min="3" max="3" width="20" customWidth="1"/><col min="4" max="4" width="44" customWidth="1"/></cols><sheetData>');
+  sheet.write('<row r="1">${txt('A',1,'Tên hải sản',1)}${txt('B',1,'Đơn vị',1)}${txt('C',1,wholesale?'Giá sỉ (đ)':'Giá lẻ (đ)',1)}${txt('D',1,'Ghi chú',1)}</row>');
+  for(var i=0;i<rows.length;i++){
+    final x=rows[i],r=i+2;
+    final height=((x.name.length/32).ceil()*19+8).clamp(27,409);
+    final price=x.price==null?txt('C',r,'Chưa đặt',2):'<c r="C$r" s="3"><v>${x.price}</v></c>';
+    sheet.write('<row r="$r" ht="$height" customHeight="1">${txt('A',r,x.name,2)}${txt('B',r,x.unit,2)}$price${txt('D',r,x.note,2)}</row>');
+  }
+  sheet.write('</sheetData><autoFilter ref="A1:D${rows.length+1}"/></worksheet>');
+  return _workbook(sheet.toString(),wholesale?'Bảng giá sỉ':'Bảng giá lẻ');
+}
+
+Uint8List _workbook(String sheet,String title)=>_storedZip({
     '[Content_Types].xml': '<?xml version="1.0" encoding="UTF-8"?>'
         '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
         '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
@@ -51,7 +70,7 @@ Uint8List pendingOrdersXlsx(List<PendingCustomerSummary> groups, {
     '_rels/.rels': '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
         '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>',
     'xl/workbook.xml': '<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">'
-        '<sheets><sheet name="Đơn chưa giao" sheetId="1" r:id="rId1"/></sheets></workbook>',
+        '<sheets><sheet name="${_xml(title)}" sheetId="1" r:id="rId1"/></sheets></workbook>',
     'xl/_rels/workbook.xml.rels': '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
         '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>'
         '<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>',
@@ -60,13 +79,12 @@ Uint8List pendingOrdersXlsx(List<PendingCustomerSummary> groups, {
         '<fills count="3"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FF076F62"/><bgColor indexed="64"/></patternFill></fill></fills>'
         '<borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders>'
         '<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>'
-        '<cellXfs count="3"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>'
+        '<cellXfs count="4"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>'
         '<xf numFmtId="0" fontId="1" fillId="2" borderId="0" xfId="0" applyFont="1" applyFill="1" applyAlignment="1"><alignment vertical="center" wrapText="1"/></xf>'
-        '<xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0" applyAlignment="1"><alignment vertical="top" wrapText="1"/></xf></cellXfs>'
+        '<xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0" applyAlignment="1"><alignment vertical="top" wrapText="1"/></xf><xf numFmtId="3" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/></cellXfs>'
         '<cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>',
-    'xl/worksheets/sheet1.xml': sheet.toString(),
+    'xl/worksheets/sheet1.xml': sheet,
   });
-}
 
 int _crc32(List<int> bytes) {
   var crc = 0xffffffff;

@@ -1,8 +1,8 @@
 // Reconstruct quantities from posted documents, never from pending orders.
 int stockInt(dynamic x)=>x is num?x.toInt():0;
 class InventoryRow {
-  int opening=0, purchased=0, sold=0, customerReturn=0, supplierReturn=0, all=0;
-  int get closing=>opening+purchased-sold+customerReturn-supplierReturn;
+  int opening=0, purchased=0, sold=0, customerReturn=0, supplierReturn=0, internalUse=0, all=0;
+  int get closing=>opening+purchased-sold+customerReturn-supplierReturn-internalUse;
 }
 class InventoryReport {
   final rows=<String,InventoryRow>{};
@@ -10,7 +10,7 @@ class InventoryReport {
   InventoryReport(Map<String,Map<String,dynamic>> documents,DateTime start,DateTime end,DateTime? Function(dynamic) dateOf){
     for(final entry in documents.entries){
       final d=entry.value,k=d['kind'];
-      if(d['status']!='posted'||!['purchase','sale','saleReturn','purchaseReturn'].contains(k))continue;
+      if(d['status']!='posted'||!['purchase','sale','saleReturn','purchaseReturn','internalUse'].contains(k))continue;
       final date=dateOf(d['createdAt']);
       if(date==null){skipped++;continue;}
       for(final l in (d['lines'] as List? ?? const []).whereType<Map>()){
@@ -38,6 +38,7 @@ class InventoryReport {
         if(k=='sale')r.sold+=q;
         if(k=='saleReturn')r.customerReturn+=q;
         if(k=='purchaseReturn')r.supplierReturn+=q;
+        if(k=='internalUse')r.internalUse+=q;
       }
     }
   }

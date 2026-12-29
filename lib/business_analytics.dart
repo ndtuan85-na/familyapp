@@ -1,5 +1,6 @@
 import 'dart:math' as math;
 import 'dashboard_metrics.dart';
+import 'internal_use.dart';
 
 enum ReportGranularity { day, week, month, quarter, year, custom }
 DateTime civil(DateTime d)=>DateTime(d.year,d.month,d.day);
@@ -74,6 +75,9 @@ String bucketLabel(DateTime d,ReportGranularity g)=>switch(g){
 };
 class BusinessTotals {
   int revenue=0,cost=0,expenses=0,adjustment=0,orders=0,unidentifiedCustomers=0;
+  final internalUse=InternalUseTotals();
+  int get personalUse=>internalUse.total;
+  int get afterPersonalUse=>profit-personalUse;
   final customerIds=<String>{};
   int get profit=>revenue-cost-expenses+adjustment;
   double? get margin=>revenue>0?profit/revenue*100:null;
@@ -130,6 +134,7 @@ BusinessReport businessReport(Iterable<Map<String,dynamic>> rows,ReportRange ran
     if(kind=='expense'){total.expenses+=expenseInRange(r,range,dateOf);continue;}
     final at=dateOf(r['createdAt']);if(at==null||!range.contains(at))continue;
     final lines=rowLines(r),summary=r['summary'];
+    if(kind=='internalUse'){total.internalUse.add(r);continue;}
     if(kind=='sale'){
       total.orders++;
       final customer=clean(r['counterpartyId']);if(customer.isNotEmpty){total.customerIds.add(customer);}else{total.unidentifiedCustomers++;}

@@ -124,6 +124,13 @@ class _GrowthDashboardState extends State<GrowthDashboard>{
     line('Khách hàng đã mua (không trùng)','${a.customerIds.length}',bold:true),
     if(a.unidentifiedCustomers>0)Text('${a.unidentifiedCustomers} đơn chưa có mã khách hàng.',style:const TextStyle(fontSize:12,color:Colors.blueGrey)),
     line('Biên lợi nhuận tạm tính',pct(a.margin),color:a.profit<0?expenseColor:profitColor,bold:true),
+    const Divider(),
+    line('Gia đình ăn / sử dụng',fullMoney(a.internalUse.family),color:expenseColor),
+    line('Biếu tặng người nhà',fullMoney(a.internalUse.gifts),color:expenseColor),
+    if(a.internalUse.other!=0)line('Xuất dùng khác',fullMoney(a.internalUse.other),color:expenseColor),
+    line('Tổng giá vốn xuất dùng',fullMoney(a.personalUse),color:expenseColor,bold:true),
+    line('Lãi còn lại sau sử dụng / biếu',fullMoney(a.afterPersonalUse),color:a.afterPersonalUse<0?expenseColor:profitColor,bold:true),
+    hint('Khoản rút hàng gia đình được theo dõi riêng; không ghi lại chi tiền và không làm thay đổi lợi nhuận kinh doanh.'),
     if(a.adjustment!=0)line('Điều chỉnh giá vốn trả NCC',fullMoney(a.adjustment)),
     Text('Kỳ so sánh: ${plan.previous.label}',style:const TextStyle(fontSize:12,color:Colors.blueGrey))
   ],key:sections[0],subtitle:plan.range.label);

@@ -90,7 +90,7 @@ class SeafoodApp extends StatelessWidget {
                       fontWeight: states.contains(WidgetState.selected)
                           ? FontWeight.w700
                           : FontWeight.w500,
-                      fontSize: 11))),
+                      fontSize: 10))),
           floatingActionButtonTheme: const FloatingActionButtonThemeData(
               backgroundColor: Color(0xff087f72),
               foregroundColor: Colors.white,

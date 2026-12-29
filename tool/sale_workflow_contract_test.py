@@ -162,7 +162,7 @@ class SaleWorkflowContract(unittest.TestCase):
         self.assertIn("if (docs.isEmpty && kind != 'purchase')",CREATE)
         self.assertIn("QuickProductDialog(initialName:query",CREATE)
         self.assertIn("Navigator.pop(context,_MasterRecord(result.id,result.data))",CREATE)
-        quick=API.split('static Future<QuickProductResult> createProductForPurchase',1)[1].split('/// Delete a master record',1)[0]
+        quick=API.split('static Future<QuickProductResult> createProductForPurchase',1)[1].split('/// Create a supplier only',1)[0]
         self.assertIn("FamilyServer.runTransaction<QuickProductResult>",quick)
         self.assertIn("Source.server",quick)
         self.assertIn("created:false",quick)

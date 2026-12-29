@@ -24,6 +24,9 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('Kho hàng'), findsOneWidget);
       expect(find.text('Bảng giá'),findsOneWidget);
+      await tester.tap(find.text('Bảng giá'));
+      await tester.pumpAndSettle();
+      expect(find.text('Đăng nhập để xem bảng giá.'),findsOneWidget);
       await tester.tap(find.text('Công nợ'));
       await tester.pumpAndSettle();
       expect(find.text('Đăng nhập tài khoản gia đình để xem công nợ.'),findsOneWidget);
@@ -34,7 +37,7 @@ void main() {
       expect(find.text('Quản lý & cài đặt'), findsOneWidget);
       expect(find.text('Khách hàng & nhà cung cấp'),findsOneWidget);
       expect(find.text('Công nợ'),findsOneWidget); // only the bottom navigation
-      expect(find.text('Bảng giá'),findsNothing);
+      expect(find.text('Bảng giá'),findsOneWidget);
       await tester.tap(find.text('Cài đặt'));
       await tester.pumpAndSettle();
       expect(find.text('Sao lưu dữ liệu'),findsOneWidget);

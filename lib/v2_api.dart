@@ -6,6 +6,7 @@ import 'sale_stock.dart';
 import 'server_transaction.dart';
 import 'product_catalog_identity.dart';
 import 'contact_vcard.dart';
+import 'internal_use.dart';
 
 class FamilyApi {
   static String get household =>
@@ -1011,6 +1012,63 @@ class FamilyApi {
       }
       tx.set(target,{...data,'updatedAt':serverStamp});
       return {'id':target.id,...data};
+    });
+  }
+
+  /// Update prices only; never overwrite a concurrent product edit.
+  static Future<void> updateProductPrices({required String householdId,required String actor,
+    required String id,required int retail,required int wholesale,required Map<String,dynamic> expected})async{
+    FamilyServer.session(householdId,actor);
+    _int(retail,'Giá lẻ');_int(wholesale,'Giá sỉ');
+    final ref=FamilyServer.root(householdId).collection('products').doc(id);
+    await FamilyServer.runTransaction<bool>((tx)async{
+      FamilyServer.session(householdId,actor);
+      final old=(await tx.get(ref)).data();
+      if(old==null)throw StateError('Mặt hàng không còn tồn tại.');
+      for(final k in ['retailVnd','wholesaleVnd','wholesaleConfigured','retailThresholdMilli','retailThresholdVnd']){
+        if(old[k]!=expected[k])throw StateError('Giá đã thay đổi trên máy khác. Mở lại bảng giá.');
+      }
+      tx.update(ref,{'retailVnd':retail,'wholesaleVnd':wholesale,'wholesaleConfigured':true,'updatedAt':serverStamp});
+      return true;
+    });
+  }
+
+  /// One posted personal-use/gift voucher, independent of sales and cash.
+  static Future<Map<String,dynamic>> recordInternalUse({
+    required String householdId,required String actor,required String id,
+    required String productId,required String unit,required int quantityMilli,
+    required String reason,required String note,
+  })async{
+    FamilyServer.session(householdId,actor);
+    final key=_text(id,'Mã phiếu',max:100),pid=_text(productId,'Mặt hàng',max:100);
+    final q=_int(quantityMilli,'Số lượng',min:1);
+    if(!internalUseReasons.contains(reason)||note.length>300)throw StateError('Lý do hoặc ghi chú không hợp lệ.');
+    final root=FamilyServer.root(householdId),doc=root.collection('documents').doc(key);
+    final stock=root.collection('stock').doc(pid),product=root.collection('products').doc(pid);
+    final request=jsonEncode([pid,unit,q,reason,note.trim()]);
+    return FamilyServer.runTransaction<Map<String,dynamic>>((tx)async{
+      FamilyServer.session(householdId,actor);
+      final previous=(await tx.get(doc)).data();
+      if(previous!=null){
+        if(previous['kind']=='internalUse'&&previous['status']=='posted'&&previous['createdBy']==actor&&previous['requestKey']==request)return previous;
+        throw StateError('Mã phiếu đã sử dụng. Kiểm tra sổ chứng từ.');
+      }
+      final p=(await tx.get(product)).data(),old=(await tx.get(stock)).data();
+      if(p==null||p['baseUnit']!=unit||old==null)throw const InternalUseRejected('Mặt hàng hoặc đơn vị đã thay đổi, hãy chọn lại.');
+      final physical=_int(old['qtyMilli'],'Tồn kho'),value=_int(old['valueVnd'],'Giá trị tồn');
+      final available=availableStock(old);
+      if(q>available)throw InternalUseRejected('Tồn có thể sử dụng của ${p['name']} chỉ còn ${stockQuantity(available<0?0:available)} $unit.');
+      final cost=internalUseCost(value,physical,q,available);
+      final record=<String,dynamic>{
+        'kind':'internalUse','status':'posted','createdBy':actor,'createdAt':serverStamp,
+        'requestKey':request,'reason':reason,'note':note.trim(),'inventoryValueRemovedVnd':cost,
+        'lines':[{'productId':pid,'productName':p['name']??pid,'unit':unit,'quantityMilli':q,'factorMilli':1000,'baseMilli':q,'cogsVnd':cost}],
+      };
+      tx.update(stock,{'qtyMilli':physical-q,'valueVnd':value-cost,'version':_int(old['version']??0,'Phiên bản tồn')+1,'holds':_holds(old),'updatedAt':serverStamp});
+      tx.set(doc,record);
+      tx.set(root.collection('notifications').doc('${key}_created'),
+        _notice('Xuất dùng / biếu tặng','${p['name']} · ${stockQuantity(q)} $unit','internalUseRecorded',key));
+      return record;
     });
   }
 

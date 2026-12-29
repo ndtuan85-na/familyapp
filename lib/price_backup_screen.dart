@@ -4,52 +4,104 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:file_picker/file_picker.dart';
-import 'package:uuid/uuid.dart';
+import 'customer_search.dart';
+import 'stock_alerts.dart';
+import 'cloud_sync.dart';
+import 'order_amount.dart';
 import 'v2_api.dart';
+import 'price_table.dart';
+import 'price_export.dart';
 
-class PriceListScreen extends StatelessWidget {
-  const PriceListScreen({super.key});
-  @override Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: const Text('Bảng giá hải sản')),
-    body: StreamBuilder<QuerySnapshot<Map<String,dynamic>>>(
-      stream: FamilyApi.collection('products').orderBy('name').snapshots(),
-      builder: (context,s) {
-        if(s.hasError) return Center(child:Text('Lỗi tải bảng giá: ${s.error}'));
-        if(!s.hasData) return const Center(child:CircularProgressIndicator());
-        return ListView(padding:const EdgeInsets.all(12),children:[
-          const Card(child:Padding(padding:EdgeInsets.all(16),child:Text('Giá tham khảo theo sản phẩm. Giá chính thức phải được chốt trên chứng từ; chưa tự động áp giá theo khách.'))),
-          for(final doc in s.data!.docs) Card(child:ListTile(
-            leading:const CircleAvatar(backgroundColor:Color(0xffd8f4ed),child:Icon(Icons.set_meal_outlined,color:Color(0xff087e76))),
-            title:Text(doc.data()['name']?.toString()??doc.id),
-            subtitle:Text('${doc.data()['category']??'Thực phẩm khác'} · Đơn vị: ${doc.data()['baseUnit']??'kg'}'),
-            trailing:const Icon(Icons.edit_outlined),
-            onTap:()=>_edit(context,doc),
-          ))
-        ]);
-      }),
-  );
-  Future<void> _edit(BuildContext context,QueryDocumentSnapshot<Map<String,dynamic>> doc) async {
-    final data=doc.data();
-    final retail=MoneyController(text:moneyText(data['retailVnd']??0));
-    final wholesale=MoneyController(text:moneyText(FamilyApi.wholesalePrice(data)));
-    final changed=await showDialog<bool>(context:context,builder:(ctx)=>AlertDialog(
-      title:Text(data['name']?.toString()??doc.id),
-      content:Column(mainAxisSize:MainAxisSize.min,children:[
-        FieldCaption(label: 'Giá lẻ VND/đơn vị chuẩn', child: TextField(controller:retail,keyboardType: TextInputType.number, inputFormatters: const [MoneyInput()],decoration:const InputDecoration())),
-        const SizedBox(height:12),
-        FieldCaption(label: 'Giá sỉ VND/đơn vị chuẩn', child: TextField(controller:wholesale,keyboardType: TextInputType.number, inputFormatters: const [MoneyInput()],decoration:const InputDecoration())),
-      ]),
-      actions:[TextButton(onPressed:()=>Navigator.pop(ctx,false),child:const Text('Đóng')),
-      FilledButton(onPressed:()=>Navigator.pop(ctx,true),child:const Text('Lưu giá'))]));
-    if(changed!=true)return;
-    final a=int.tryParse(retail.text.replaceAll('.','').trim()),b=int.tryParse(wholesale.text.replaceAll('.','').trim());
-    if(a==null||b==null||a<0||b<0){if(context.mounted)ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('Đơn giá phải là số nguyên không âm')));return;}
-    try{
-      await FamilyApi.master('products',doc.id,{'name':data['name'],'baseUnit':data['baseUnit']??'kg','category':data['category']??'Thực phẩm khác','units':data['units']??{},'retailVnd':a,'wholesaleVnd':b,'priceRevisionId':const Uuid().v4()});
-      if(context.mounted)ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('Đã lưu bảng giá')));
-    }catch(e){if(context.mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text('Không lưu được: $e')));}
-    retail.dispose();wholesale.dispose();
+/// Live price list with optional embedding in the bottom navigation.
+class PriceListScreen extends StatefulWidget {
+  const PriceListScreen({super.key,this.embedded=false});
+  final bool embedded;
+  @override State<PriceListScreen> createState()=>_PriceListScreenState();
+}
+class _PriceListScreenState extends State<PriceListScreen>{
+  late final String household,actor;
+  @override void initState(){super.initState();household=FamilyApi.household;actor=FamilyApi.uid;}
+  late final products=FamilyApi.collection('products').snapshots(includeMetadataChanges:true);
+  late final stock=FamilyApi.collection('stock').snapshots(includeMetadataChanges:true);
+  bool get same=>CloudSync.instance.householdId==household&&CloudSync.instance.currentUser?.uid==actor;
+  bool inStock=true;String query='';
+  Future<void> _edit(String id,Map<String,dynamic> data)async{
+    if(!same)return;
+    await showDialog<void>(context:context,barrierDismissible:false,builder:(_)=>_PriceEditDialog(
+      data:data,save:(retail,wholesale)=>FamilyApi.updateProductPrices(householdId:household,actor:actor,id:id,retail:retail,wholesale:wholesale,expected:data)));
   }
+  @override Widget build(BuildContext context){
+    final content=StreamBuilder<QuerySnapshot<Map<String,dynamic>>>(stream:products,builder:(context,p)=>
+      StreamBuilder<QuerySnapshot<Map<String,dynamic>>>(stream:stock,builder:(context,s){
+        if(!same)return const Center(child:Text('Đăng nhập lại để xem bảng giá.'));
+        if(p.hasError||s.hasError)return const Center(child:Text('Không tải được bảng giá hoặc tồn kho. Hãy kiểm tra kết nối.'));
+        if(!p.hasData||!s.hasData)return const Center(child:CircularProgressIndicator());
+        final stocks={for(final d in s.data!.docs)d.id:d.data()};
+        final catalog=p.data!.docs;
+        final cached=[p.data!,s.data!].any((x)=>x.metadata.isFromCache||x.metadata.hasPendingWrites);
+        final rows=CustomerSearch.ordered(catalog.where((d)=>!inStock||((StockQuantity.from(stocks[d.id]).physical??0)>0)),query,
+          name:(d)=>'${d.data()['name']??d.id}',extra:(d)=>'${d.data()['category']??''}');
+        final prices=rows.map((d){
+          final data=d.data(),q=StockQuantity.from(stocks[d.id]);
+          final retail=(data['retailVnd'] as num?)?.round()??0,wholesale=FamilyApi.wholesalePrice(data);
+          return PriceRow(id:d.id,name:'${data['name']??d.id}',unit:'${data['baseUnit']??'kg'}',
+            retail:retail>0?retail:null,wholesale:wholesale>0||data['wholesaleConfigured']==true?wholesale:null,
+            physical:q.physical,available:q.available,
+            tierThreshold:(data['retailThresholdMilli'] as num?)?.toInt()??0,tierPrice:(data['retailThresholdVnd'] as num?)?.toInt()??0,
+            fallbackWholesale:data['wholesaleConfigured']!=true&&((data['wholesaleVnd'] as num?)??0)<=0&&retail>0);
+        }).toList();
+        return ListView(padding:const EdgeInsets.all(8),children:[
+          if(widget.embedded)Text('Bảng giá hải sản',style:Theme.of(context).textTheme.titleLarge),
+          Wrap(spacing:6,crossAxisAlignment:WrapCrossAlignment.center,children:[
+            ChoiceChip(label:const Text('Còn trong kho'),selected:inStock,onSelected:(_)=>setState(()=>inStock=true)),
+            ChoiceChip(label:const Text('Tất cả'),selected:!inStock,onSelected:(_)=>setState(()=>inStock=false)),
+            TextButton.icon(onPressed:cached||prices.isEmpty?null:()=>showPriceExport(context,prices,sessionValid:()=>same),icon:const Icon(Icons.file_download_outlined,size:19),label:const Text('Xuất giá')),
+          ]),
+          TextField(onChanged:(v)=>setState(()=>query=v),decoration:const InputDecoration(isDense:true,prefixIcon:Icon(Icons.search),hintText:'Tìm hải sản hoặc nhóm')),
+          const SizedBox(height:6),
+          Text('${rows.length} mặt hàng · Giá lẻ / Giá sỉ (đ / đơn vị) · Tồn thực tế: Kho',style:const TextStyle(fontSize:11,color:Colors.blueGrey)),
+          if(cached)const Text('Dữ liệu đệm, chưa xác nhận số mới nhất.',style:TextStyle(color:Colors.orange,fontSize:12))
+          else if(prices.isNotEmpty)const Text('Chạm tên hải sản để sửa giá.',style:TextStyle(fontSize:11,color:Colors.blueGrey)),
+          const SizedBox(height:4),
+          if(prices.isEmpty)const Padding(padding:EdgeInsets.all(24),child:Text('Không tìm thấy mặt hàng phù hợp.',textAlign:TextAlign.center))
+          else CompactPriceTable(rows:prices,onEdit:cached?null:(id)=>_edit(id,rows.firstWhere((d)=>d.id==id).data())),
+        ]);
+      }));
+    if(widget.embedded)return content;
+    return Scaffold(appBar:AppBar(title:const Text('Bảng giá hải sản')),body:content);
+  }
+
+}
+
+class _PriceEditDialog extends StatefulWidget{
+  const _PriceEditDialog({required this.data,required this.save});
+  final Map<String,dynamic> data;
+  final Future<void> Function(int,int) save;
+  @override State<_PriceEditDialog> createState()=>_PriceEditDialogState();
+}
+class _PriceEditDialogState extends State<_PriceEditDialog>{
+  late final retail=MoneyController(text:widget.data['retailVnd']??0);
+  late final wholesale=MoneyController(text:FamilyApi.wholesalePrice(widget.data));
+  bool busy=false;String? error;
+  @override void dispose(){retail.dispose();wholesale.dispose();super.dispose();}
+  Future<void> save()async{
+    if(busy)return;
+    setState((){busy=true;error=null;});
+    try{
+      if(retail.text.trim().isEmpty||wholesale.text.trim().isEmpty)throw StateError('Nhập giá lẻ và giá sỉ.');
+      await widget.save(parseOrderAmount(retail.text,'Giá lẻ'),parseOrderAmount(wholesale.text,'Giá sỉ'));
+      if(mounted)Navigator.pop(context);
+    }catch(e){if(mounted)setState((){busy=false;error='$e';});}
+  }
+  @override Widget build(BuildContext context)=>PopScope(canPop:!busy,child:AlertDialog(
+    title:Text('${widget.data['name']??'Sửa giá'}'),
+    content:SingleChildScrollView(child:Column(mainAxisSize:MainAxisSize.min,children:[
+      FieldCaption(label:'Giá lẻ (đ / đơn vị chuẩn)',child:TextField(controller:retail,enabled:!busy,keyboardType:TextInputType.number,inputFormatters:const [MoneyInput()],decoration:const InputDecoration())),
+      const SizedBox(height:12),
+      FieldCaption(label:'Giá sỉ (đ / đơn vị chuẩn)',child:TextField(controller:wholesale,enabled:!busy,keyboardType:TextInputType.number,inputFormatters:const [MoneyInput()],decoration:const InputDecoration())),
+      if(error!=null)Text(error!,style:const TextStyle(color:Colors.red)),
+    ])),actions:[TextButton(onPressed:busy?null:()=>Navigator.pop(context),child:const Text('Đóng')),FilledButton(onPressed:busy?null:save,child:Text(busy?'Đang lưu…':'Lưu giá'))],
+  ));
 }
 
 class BackupInspectionScreen extends StatefulWidget {

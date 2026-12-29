@@ -11,6 +11,7 @@ import 'package:seafood_family_app/database_factory.dart';
 import 'package:seafood_family_app/store.dart';
 import 'package:seafood_family_app/v2_api.dart';
 import 'package:seafood_family_app/server_transaction.dart';
+import 'package:seafood_family_app/internal_use.dart';
 
 @JS('familyappSmokeReport')
 external void report(JSString message);
@@ -259,6 +260,28 @@ Future<void> main() async {
     final capital=CapitalSnapshot.fromRows(fundDocs,stockDocs,{for(final d in debtDocs)d.id:d.data()});
     check(capital.cash==ownBefore+partnerBefore+1000000,'Capital snapshot includes manual topup but transfer nets to zero');
     check(capital.inventory==(await stock.get()).data()?['valueVnd'],'Capital snapshot uses stock cost');
+    final internalBefore=(await stock.get(const GetOptions(source:Source.server))).data()!;
+    final availableBefore=FamilyApi.availableStock(internalBefore);
+    check(availableBefore>0,'Stock available for family use test');
+    final giftQty=availableBefore<500?availableBefore:500;
+    Future<Map<String,dynamic>> gift(int q,String id)=>FamilyApi.recordInternalUse(
+      householdId:sync.householdId!,actor:sync.currentUser!.uid,id:id,productId:'p1',unit:'kg',
+      quantityMilli:q,reason:internalUseReasons.first,note:'Demo');
+    var refusedGift=false;
+    try{await gift(availableBefore+1,'gift_excess');}catch(_){refusedGift=true;}
+    check(refusedGift,'Family use cannot exceed unreserved stock');
+    final giftRecord=await gift(giftQty,'gift_smoke');
+    await gift(giftQty,'gift_smoke');
+    final internalAfter=(await stock.get(const GetOptions(source:Source.server))).data()!;
+    check(internalAfter['qtyMilli']==internalBefore['qtyMilli']-giftQty,'Family use posts once');
+    check(internalAfter['valueVnd']==internalBefore['valueVnd']-giftRecord['inventoryValueRemovedVnd'],'Family use removes weighted average cost');
+    check((await FamilyApi.collection('cashJournal').get()).docs.length==journal.length,'Family use does not change cash');
+    check((await FamilyApi.collection('balances').get()).docs.every((d)=>debtDocs.any((old)=>old.id==d.id&&old.data()['balanceVnd']==d.data()['balanceVnd'])),'Family use does not change debt');
+    final priceRef=FamilyApi.collection('products').doc('p1');
+    final oldPrice=(await priceRef.get(const GetOptions(source:Source.server))).data()!;
+    await FamilyApi.updateProductPrices(householdId:sync.householdId!,actor:sync.currentUser!.uid,id:'p1',retail:123000,wholesale:111000,expected:oldPrice);
+    final newPrice=(await priceRef.get(const GetOptions(source:Source.server))).data()!;
+    check(newPrice['retailVnd']==123000&&newPrice['wholesaleVnd']==111000&&newPrice['baseUnit']==oldPrice['baseUnit'],'Price-only change retains unit');
     runApp(const MaterialApp(home:GrowthDashboard()));
     report('PASS'.toJS);
   } catch (error, stack) { report('FAIL: $error\n$stack'.toJS); }

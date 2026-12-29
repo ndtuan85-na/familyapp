@@ -20,7 +20,7 @@ class QuickSupplierContract(unittest.TestCase):
         self.assertIn("party=result['id']",e)
         self.assertIn("'counterpartyId':party",e)
     def test_catalog_only_transaction_retry_and_duplicate_guard(self):
-        api=read('lib/v2_api.dart').split('static Future<Map<String,String>> createSupplierForPurchase',1)[1].split('/// Delete a master',1)[0]
+        api=read('lib/v2_api.dart').split('static Future<Map<String,String>> createSupplierForPurchase',1)[1].split('/// Update prices only',1)[0]
         for x in ["collection('suppliers')",'tx.get(target)','if(old.exists)','data.entries.every','FamilyServer.session(expectedHousehold,expectedActor)','FamilyServer.runTransaction','contactsSharePhone','if(duplicate.isNotEmpty)','tx.set(target']:
             self.assertIn(x,api)
         for x in ["collection('stock')","collection('balances')","collection('orders')","collection('cashJournal')",'SetOptions(merge: true)']:

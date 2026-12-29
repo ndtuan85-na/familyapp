@@ -23,6 +23,7 @@ class ActivityBadge extends StatelessWidget {
             'purchase' => title.contains('nhập') || title.contains('ncc'),
             'sale' => title.contains('bán') || title.contains('giao') || type == 'orderCancelled',
             'expense' => type == 'expenseRecorded',
+            'stock' => type=='internalUseRecorded',
             'orders' => type.startsWith('order') || type.startsWith('delivery') || type.endsWith('Edited'),
             _ => false,
           };

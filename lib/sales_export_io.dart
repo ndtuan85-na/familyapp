@@ -18,3 +18,10 @@ Future<void> exportPendingXlsx(String filename, Uint8List content) async {
     XFile(file.path, mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
   ], text: 'Danh sách đơn chưa giao Tâm An'));
 }
+
+Future<void> exportPriceFile(String filename,Uint8List bytes,String mime)async{
+  final directory=await getTemporaryDirectory();
+  final file=File('${directory.path}/$filename');
+  await file.writeAsBytes(bytes,flush:true);
+  await SharePlus.instance.share(ShareParams(files:[XFile(file.path,mimeType:mime)],text:'Bảng giá hải sản Tâm An'));
+}

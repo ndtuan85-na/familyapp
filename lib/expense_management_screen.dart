@@ -6,6 +6,7 @@ import 'package:intl/intl.dart';
 import 'package:uuid/uuid.dart';
 
 import 'cloud_sync.dart';
+import 'internal_use.dart';
 import 'v2_api.dart';
 
 const _expenseCategories = <String>[
@@ -354,9 +355,13 @@ class _ExpenseManagementScreenState extends State<ExpenseManagementScreen> {
               final category = '${row['category'] ?? 'Khác'}';
               byCategory[category] = (byCategory[category] ?? 0) + amount;
             }
+            final personalUse=InternalUseTotals();
             for (final row in all) {
               if (row['status'] != 'posted') continue;
-              if (row['kind'] == 'sale') {
+              if(row['kind']=='internalUse'){
+                final date=_stamp(row['createdAt']);
+                if(date!=null&&!date.isBefore(from)&&date.isBefore(through.add(const Duration(days:1))))personalUse.add(row);
+              } else if (row['kind'] == 'sale') {
                 final date = _stamp(row['createdAt']);
                 if (date == null ||
                     date.isBefore(from) ||
@@ -418,6 +423,13 @@ class _ExpenseManagementScreenState extends State<ExpenseManagementScreen> {
                               const Divider(),
                               _metric('Lợi nhuận ước tính', profit,
                                   strong: true),
+                              const Divider(),
+                              _metric('Gia đình ăn / sử dụng',personalUse.family),
+                              _metric('Biếu tặng người nhà',personalUse.gifts),
+                              if(personalUse.other!=0)_metric('Xuất dùng khác',personalUse.other),
+                              _metric('Tổng giá vốn xuất dùng',personalUse.total),
+                              _metric('Lãi còn lại sau sử dụng / biếu',profit-personalUse.total,strong:true),
+                              const Text('Không phát sinh chi tiền lần nữa; không đưa vào chi phí hoạt động.'),
                             ]),
                       )),
                   if (tab == 0) ...[

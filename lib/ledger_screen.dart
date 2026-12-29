@@ -1,4 +1,5 @@
 import 'field_caption.dart';
+import 'package:intl/intl.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/material.dart';
 import 'package:uuid/uuid.dart';
@@ -8,7 +9,8 @@ import 'v2_api.dart';
 import 'balance_screen.dart';
 
 class LedgerScreen extends StatefulWidget {
-  const LedgerScreen({super.key, this.focusDocumentId});
+  const LedgerScreen({super.key, this.focusDocumentId,this.internalUseOnly=false});
+  final bool internalUseOnly;
   final String? focusDocumentId;
 
   @override
@@ -153,9 +155,9 @@ class _LedgerScreenState extends State<LedgerScreen> {
 
   @override
   Widget build(BuildContext context) => Scaffold(
-        appBar: AppBar(title: const Text('Sổ phiếu, thu tiền và trả hàng')),
+        appBar: AppBar(title: Text(widget.internalUseOnly?'Lịch sử xuất dùng / biếu tặng':'Sổ phiếu, thu tiền và trả hàng')),
         body: Column(children: [
-          const Padding(
+          if(!widget.internalUseOnly) const Padding(
             padding: EdgeInsets.all(8),
             child: Text(
                 'Hoàn/trả hàng tạo chứng từ riêng, không xóa phiếu gốc. Phần tiền được đối trừ công nợ trước; thu/trả tiền thực hiện theo tổng công nợ từng đối tác.'),
@@ -163,7 +165,7 @@ class _LedgerScreenState extends State<LedgerScreen> {
           Expanded(
             child: StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
               stream: widget.focusDocumentId == null
-                  ? FamilyApi.collection('documents').orderBy('createdAt', descending: true).limit(100).snapshots()
+                  ? (widget.internalUseOnly?FamilyApi.collection('documents').where('kind',isEqualTo:'internalUse').snapshots():FamilyApi.collection('documents').orderBy('createdAt', descending: true).limit(100).snapshots())
                   : FamilyApi.collection('documents').where(FieldPath.documentId, isEqualTo: widget.focusDocumentId).snapshots(),
               builder: (context, snapshot) {
                 if (snapshot.hasError)
@@ -172,19 +174,28 @@ class _LedgerScreenState extends State<LedgerScreen> {
                   return const Center(child: CircularProgressIndicator());
                 final docs = snapshot.data!.docs.where((doc) {
                   final row = doc.data();
-                  return ['sale', 'purchase', 'saleReturn', 'purchaseReturn']
+                  return (widget.internalUseOnly?['internalUse']:['sale', 'purchase', 'saleReturn', 'purchaseReturn','internalUse'])
                           .contains(row['kind']) &&
                       row['status'] == 'posted';
-                }).toList();
+                }).toList()..sort((a,b){final x=a.data()['createdAt'],y=b.data()['createdAt'];return (y is Timestamp?y.millisecondsSinceEpoch:0).compareTo(x is Timestamp?x.millisecondsSinceEpoch:0);});
                 if (docs.isEmpty)
-                  return const Center(
-                      child: Text('Chưa có phiếu nhập/bán đã ghi sổ.'));
+                  return Center(child:Text(widget.internalUseOnly?'Chưa có phiếu xuất dùng / biếu tặng.':'Chưa có phiếu đã ghi sổ.'));
                 return ListView.builder(
                   padding: const EdgeInsets.fromLTRB(12, 4, 12, 24),
                   itemCount: docs.length,
                   itemBuilder: (context, index) {
                     final doc = docs[index];
                     final row = doc.data();
+                    if(row['kind']=='internalUse'){
+                      final lines=(row['lines'] as List? ?? []).whereType<Map>();
+                      final stamp=row['createdAt'];
+                      final cost=(row['inventoryValueRemovedVnd'] as num?)?.toInt()??0;
+                      return Card(child:ListTile(
+                        leading:const Icon(Icons.volunteer_activism_outlined),
+                        title:Text('${row['reason']??'Xuất dùng'} · ${CloudSync.instance.personName(row['createdBy'] as String?)}'),
+                        subtitle:Text([for(final l in lines)'${l['productName']} · ${NumberFormat('0.###','vi_VN').format(((l['baseMilli'] as num?)??0)/1000)} ${l['unit']}',if(stamp is Timestamp)DateFormat('dd/MM/yyyy HH:mm').format(stamp.toDate()),if('${row['note']??''}'.isNotEmpty)'${row['note']}', 'Giá vốn: ${NumberFormat.decimalPattern('vi_VN').format(cost)} đ','Mã: ${doc.id}'].join('\n')),
+                      ));
+                    }
                     final isReturn = row['kind'] == 'saleReturn' ||
                         row['kind'] == 'purchaseReturn';
                     if (isReturn) {
