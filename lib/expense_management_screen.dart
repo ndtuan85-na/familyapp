@@ -86,7 +86,7 @@ class _ExpenseManagementScreenState extends State<ExpenseManagementScreen> {
   }
 
   Future<void> _addExpense() async {
-    final amount = TextEditingController();
+    final amount = MoneyController();
     final note = TextEditingController();
     final customCategory = TextEditingController();
     var category = _expenseCategories.first;

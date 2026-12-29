@@ -19,8 +19,8 @@ class _PurchaseEditScreenState extends State<PurchaseEditScreen> {
   final owner = CloudSync.instance.currentUser?.uid;
   final household = CloudSync.instance.householdId;
   final editId = const Uuid().v4();
-  final paid = TextEditingController(), fee = TextEditingController(), discount=TextEditingController();
-  final quantities = <TextEditingController>[], prices = <TextEditingController>[];
+  final paid = MoneyController(), fee = MoneyController(), discount=MoneyController();
+  final quantities = <TextEditingController>[], prices = <MoneyController>[];
   List<Map<String,dynamic>> lines = [], suppliers = [];
   Map<String,dynamic>? order;
   DateTime date = DateTime.now();
@@ -49,10 +49,10 @@ class _PurchaseEditScreenState extends State<PurchaseEditScreen> {
       party=row['counterpartyId'] as String;
       if(!suppliers.any((s)=>s['id']==party)) throw StateError('Nhà cung cấp không còn tồn tại.');
       date=(row['scheduledAt'] as Timestamp?)?.toDate().toLocal()??DateTime.now();
-      paid.text='${row['paidVnd']??0}'; fee.text='${row['feeVnd']??0}'; discount.text='${row['discountVnd']??0}';
+      paid.setAmount(row['paidVnd']??0); fee.setAmount(row['feeVnd']??0); discount.setAmount(row['discountVnd']??0);
       for(final l in lines) {
         quantities.add(TextEditingController(text:((l['quantityMilli'] as num)/1000).toStringAsFixed(3)));
-        prices.add(TextEditingController(text:'${l['unitPrice']}'));
+        prices.add(MoneyController(text:l['unitPrice']));
       }
       setState((){order=row;loading=false;});
     } catch(e) { if(mounted)setState((){error='$e';loading=false;}); }

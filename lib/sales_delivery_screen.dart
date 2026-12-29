@@ -135,7 +135,7 @@ class _SalesDeliveryScreenState extends State<SalesDeliveryScreen> {
 
   Future<({int paid,String method,String fund})?> _deliveryPayment(SaleRow row) async {
     final due = row.unpaidAtOrder < 0 ? 0 : row.unpaidAtOrder;
-    final controller = TextEditingController(text: '0');
+    final controller = MoneyController(text: '0');
     var method = 'cash', fund = 'self';
     final result = await showDialog<({int paid,String method,String fund})>(context:context,builder:(ctx)=>StatefulBuilder(builder:(ctx,refresh){
       final paid = int.tryParse(controller.text.replaceAll('.','')) ?? 0;

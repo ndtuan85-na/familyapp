@@ -48,7 +48,7 @@ class _BusinessControlsState extends State<BusinessControls>{
     final own=funds.where((f)=>f.data()['owner']==actor).toList();
     if(own.isEmpty)return;
     String from=own.first.id,to=funds.firstWhere((f)=>f.id!=from,orElse:()=>own.first).id,kind='transfer';
-    final amount=TextEditingController(),note=TextEditingController();
+    final amount=MoneyController(),note=TextEditingController();
     final prefs=await SharedPreferences.getInstance();
     final pendingKey='family_cash_pending_${root.id}_$actor';
     Map<String,dynamic>? pending;

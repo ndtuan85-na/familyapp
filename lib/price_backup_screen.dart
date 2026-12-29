@@ -30,8 +30,8 @@ class PriceListScreen extends StatelessWidget {
   );
   Future<void> _edit(BuildContext context,QueryDocumentSnapshot<Map<String,dynamic>> doc) async {
     final data=doc.data();
-    final retail=TextEditingController(text:moneyText(data['retailVnd']??0));
-    final wholesale=TextEditingController(text:moneyText(FamilyApi.wholesalePrice(data)));
+    final retail=MoneyController(text:moneyText(data['retailVnd']??0));
+    final wholesale=MoneyController(text:moneyText(FamilyApi.wholesalePrice(data)));
     final changed=await showDialog<bool>(context:context,builder:(ctx)=>AlertDialog(
       title:Text(data['name']?.toString()??doc.id),
       content:Column(mainAxisSize:MainAxisSize.min,children:[

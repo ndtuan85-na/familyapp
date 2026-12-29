@@ -24,7 +24,7 @@ class _GrowthDashboardState extends State<GrowthDashboard>{
 
   Future<void> editTarget(String key, Map<String,dynamic> old) async {
     final fields=['revenue','profit','orders'];
-    final cs=[for(final f in fields)TextEditingController(text:(amount(old[f])==0?'':moneyText(old[f])))];
+    final cs=[for(final f in fields)MoneyController(text:(amount(old[f])==0?'':moneyText(old[f])))];
     final result=await showDialog<Map<String,int>>(context:context,builder:(ctx)=>AlertDialog(
       title:Text('Mục tiêu tháng $key'),content:SingleChildScrollView(child:Column(mainAxisSize:MainAxisSize.min,children:[
         for(var i=0;i<fields.length;i++) ...[Text(['Doanh thu (đ)','Lợi nhuận (đ)','Số đơn giao'][i]),TextField(controller:cs[i],keyboardType:TextInputType.number,inputFormatters:const [MoneyInput()])],

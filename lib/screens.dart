@@ -1,4 +1,5 @@
 import 'field_caption.dart';
+import 'money_input.dart';
 import 'dart:async';
 import 'v2_screen.dart';
 import 'customer_search.dart';
@@ -344,7 +345,7 @@ class EntryEditor extends StatefulWidget {
   @override State<EntryEditor> createState() => _EntryEditorState();
 }
 class _EntryEditorState extends State<EntryEditor> {
-  final name = TextEditingController(), unit = TextEditingController(text: 'kg'), phone = TextEditingController(), address = TextEditingController(), work = TextEditingController(), price = TextEditingController(), qty = TextEditingController(text: '1'), amount = TextEditingController(), note = TextEditingController();
+  final name = TextEditingController(), unit = TextEditingController(text: 'kg'), phone = TextEditingController(), address = TextEditingController(), work = TextEditingController(), price = MoneyController(), qty = TextEditingController(text: '1'), amount = MoneyController(), note = TextEditingController();
   String gender = 'Khác'; String? productId, customerId;
   DateTime deliveryDate = DateTime.now().add(const Duration(hours: 3));
   int remindHours = 2;
@@ -356,7 +357,7 @@ class _EntryEditorState extends State<EntryEditor> {
     final products = widget.entries.where((e)=>e.kind=='product').toList();
     final customers = widget.entries.where((e)=>e.kind=='customer').toList();
     final fields = <Widget>[];
-    Widget field(TextEditingController c, String title, {bool numeric = false}) => FieldCaption(label: title, child: TextField(controller: c, keyboardType: numeric ? const TextInputType.numberWithOptions(decimal: true) : TextInputType.text, decoration: InputDecoration( border: const OutlineInputBorder())));
+    Widget field(TextEditingController c, String title, {bool numeric = false}) => FieldCaption(label: title, child: TextField(controller: c, keyboardType: c is MoneyController ? TextInputType.number : numeric ? const TextInputType.numberWithOptions(decimal: true) : TextInputType.text, inputFormatters: c is MoneyController ? const [MoneyInput()] : null, decoration: InputDecoration( border: const OutlineInputBorder())));
     if(t=='product') { fields.addAll([field(name,'Tên hải sản'),field(unit,'Đơn vị cơ sở, ví dụ kg')]); }
     if(t=='customer') { fields.addAll([field(name,'Tên khách'), FieldCaption(label: 'Giới tính', child: DropdownButtonFormField<String>(value: gender, items: ['Nam','Nữ','Khác'].map((e)=>DropdownMenuItem(value:e,child:Text(e))).toList(), onChanged:(v)=>setState(()=>gender=v??'Khác'), decoration: const InputDecoration())),field(phone,'Số điện thoại'),field(address,'Địa chỉ'),field(work,'Nơi làm việc')]); }
     if(['purchase','sale'].contains(t)) {

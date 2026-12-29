@@ -65,10 +65,10 @@ class _BookkeepingState extends State<BookkeepingScreen> {
   late DateTime scheduledAt = kind == 'purchase' ? DateTime.now() : DateTime.now().add(const Duration(hours:1));
   String operationKey = const Uuid().v4();
   final lines = <LineDraft>[LineDraft()];
-  final paid = TextEditingController(text: '0'),
-      fee = TextEditingController(text: '0'),
-      discount = TextEditingController(text: '0'),
-      surcharge = TextEditingController(text: '0');
+  final paid = MoneyController(text: '0'),
+      fee = MoneyController(text: '0'),
+      discount = MoneyController(text: '0'),
+      surcharge = MoneyController(text: '0');
   @override
   void initState() {
     super.initState();
@@ -82,9 +82,9 @@ class _BookkeepingState extends State<BookkeepingScreen> {
       partyId=order['counterpartyId'] as String?;
       final date=order['scheduledAt'];
       if(date is Timestamp)scheduledAt=date.toDate().toLocal();
-      paid.text='${order['paidVnd']??0}';
-      discount.text='${order['discountVnd']??0}';
-      surcharge.text='${order['surchargeVnd']??0}';
+      paid.setAmount(order['paidVnd']??0);
+      discount.setAmount(order['discountVnd']??0);
+      surcharge.setAmount(order['surchargeVnd']??0);
       showAdjustments=discount.text!='0'||surcharge.text!='0';
       deliveryNote.text='${order['deliveryNote']??''}';
       showDeliveryNote=deliveryNote.text.isNotEmpty;
@@ -575,7 +575,7 @@ class _BookkeepingState extends State<BookkeepingScreen> {
                 line.price.clear();
               } else {
                 final amount = kind=='sale' && line.wholesale ? FamilyApi.wholesalePrice(product) : product[kind == 'purchase' ? 'lastPurchaseVnd' : 'retailVnd'];
-                line.price.text = '${(amount as num?)?.round() ?? 0}';
+                line.price.setAmount((amount as num?)?.round() ?? 0);
               }
             });
           },
@@ -1037,12 +1037,12 @@ class LineDraft {
   bool editSalePrice = true;
   bool wholesale = false;
   bool manualPrice = false;
-  final saleWholesale=TextEditingController(text:"0"), threshold=TextEditingController(), thresholdPrice=TextEditingController(text:"0");
+  final saleWholesale=MoneyController(text:"0"), threshold=TextEditingController(), thresholdPrice=MoneyController(text:"0");
   final unit = TextEditingController(text: 'kg'),
       qty = TextEditingController(text: '1'),
       factor = TextEditingController(text: '1'),
-      price = TextEditingController(text: '0'),
-      salePrice = TextEditingController(text: '0');
+      price = MoneyController(text: '0'),
+      salePrice = MoneyController(text: '0');
   void dispose() {
     unit.dispose();
     qty.dispose();
