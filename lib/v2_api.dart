@@ -5,6 +5,7 @@ import 'order_amount.dart';
 import 'sale_stock.dart';
 import 'server_transaction.dart';
 import 'product_catalog_identity.dart';
+import 'contact_vcard.dart';
 
 class FamilyApi {
   static String get household =>
@@ -968,6 +969,48 @@ class FamilyApi {
       };
       tx.set(target,{...data,'updatedAt':serverStamp});
       return QuickProductResult(target.id,data,created:true);
+    });
+  }
+
+  /// Create a supplier only in the existing shared catalog. An unchanged
+  /// request can be retried with the same ID without overwriting any record.
+  static Future<Map<String,String>> createSupplierForPurchase({
+    required String expectedHousehold, required String expectedActor,
+    required String id, required String name, required String phone, required String address,
+  }) async {
+    FamilyServer.session(expectedHousehold,expectedActor);
+    final cleanName=_text(name,'Tên nhà cung cấp',max:120);
+    if(phone.length>240||address.length>300)throw StateError('Thông tin nhà cung cấp quá dài.');
+    final cleanPhone=contactPhones(phone).join(' / '),cleanAddress=address.trim();
+    if(cleanPhone.length>240)throw StateError('Số điện thoại quá dài.');
+    final ref=FamilyServer.root(expectedHousehold).collection('suppliers');
+    final target=ref.doc(_text(id,'Mã nhà cung cấp',max:100));
+    final data=<String,String>{'name':cleanName,'phone':cleanPhone,'address':cleanAddress};
+    return FamilyServer.runTransaction<Map<String,String>>((tx)async{
+      FamilyServer.session(expectedHousehold,expectedActor);
+      final old=await tx.get(target);
+      if(old.exists){
+        final row=old.data()!;
+        if(data.entries.every((e)=>row[e.key]==e.value))return {'id':target.id,...data};
+        throw StateError('Mã nhà cung cấp đã lưu với thông tin khác. Hãy mở lại danh sách để chọn.');
+      }
+      // Read after the shared transaction marker; a competing master write
+      // forces a retry. Never silently merge distinct suppliers by name.
+      final all=await ref.get(const GetOptions(source:Source.server));
+      FamilyServer.session(expectedHousehold,expectedActor);
+      final duplicate=all.docs.where((d){
+        final row=d.data(), existingPhone='${d.data()['phone']??''}';
+        final sameName=productNameKey('${row['name']??''}')==productNameKey(cleanName);
+        final sharedPhone=contactsSharePhone(existingPhone,cleanPhone);
+        final sameAddress=productNameKey('${row['address']??''}')==productNameKey(cleanAddress);
+        return sharedPhone||(sameName&&sameAddress&&
+            (existingPhone.trim().isEmpty||cleanPhone.isEmpty||existingPhone==cleanPhone));
+      }).toList();
+      if(duplicate.isNotEmpty){
+        throw StateError('Có nhà cung cấp tương tự: ${duplicate.map((d)=>d.data()['name']??d.id).take(3).join(', ')}. Hủy để kiểm tra và chọn nhà cung cấp đã có. Nếu là đối tác khác dùng chung số, thêm trong Danh mục.');
+      }
+      tx.set(target,{...data,'updatedAt':serverStamp});
+      return {'id':target.id,...data};
     });
   }
 

@@ -1,4 +1,5 @@
 import 'quick_product_form.dart';
+import 'quick_supplier_form.dart';
 import 'product_catalog_identity.dart';
 import 'money_input.dart';
 import 'field_caption.dart';
@@ -40,6 +41,7 @@ class _BookkeepingState extends State<BookkeepingScreen> {
   bool showDeliveryNote = false;
   final deliveryNote = TextEditingController();
   String? partyId;
+  Map<String,String>? _selectedSupplier;
   Map<String, String>? newCustomer;
   bool busy = false;
   String? _formOwner, _formHousehold;
@@ -482,6 +484,34 @@ class _BookkeepingState extends State<BookkeepingScreen> {
     if(mounted)setState((){newCustomer=chosen;partyId=null;});
   }
 
+  bool get _samePurchaseSession => mounted && kind=='purchase' &&
+      _formOwner!=null && _formHousehold!=null &&
+      _formOwner==CloudSync.instance.currentUser?.uid &&
+      _formHousehold==CloudSync.instance.householdId;
+
+  Future<Map<String,String>?> _addPurchaseSupplier(BuildContext dialogContext,String query) async {
+    if(!_samePurchaseSession)return null;
+    final id=const Uuid().v4();
+    return showQuickSupplier(dialogContext,query:query,save:(name,phone,address){
+      if(!_samePurchaseSession)throw StateError('Đăng nhập lại và mở phiếu nhập mới.');
+      return FamilyApi.createSupplierForPurchase(
+        expectedHousehold:_formHousehold!,expectedActor:_formOwner!,
+        id:id,name:name,phone:phone,address:address);
+    });
+  }
+
+  void _selectPurchaseSupplier(Map<String,String>? result){
+    if(result==null||!_samePurchaseSession)return;
+    setState((){partyId=result['id'];_selectedSupplier=result;});
+  }
+
+  Future<void> _choosePurchaseSupplier(List<_MasterRecord> docs)async{
+    final people=[for(final d in docs){'id':d.id,'name':'${d.data['name']??d.id}','phone':'${d.data['phone']??''}'}];
+    final result=await chooseSupplier(context,people,counts:_history.partyCounts('purchase'),
+      recent:_history.partyRecent('purchase'),onAdd:_addPurchaseSupplier);
+    _selectPurchaseSupplier(result);
+  }
+
   Future<QuickProductResult> _createPurchaseProduct(
       String id,String name,String category,String unit) async {
     final h=_formHousehold,actor=_formOwner;
@@ -688,16 +718,13 @@ class _BookkeepingState extends State<BookkeepingScreen> {
                 return Column(children: [
                   SizedBox(width:double.infinity,child:OutlinedButton.icon(
                     icon:const Icon(Icons.storefront_outlined),
-                    label:Text(selected.isEmpty?'Tìm nhà cung cấp':'${selected.first.data['name']}',overflow:TextOverflow.ellipsis),
-                    onPressed:() async {
-                      final id=await chooseCustomer(context,[for(final d in docs){'id':d.id,'name':'${d.data['name']??d.id}','phone':'${d.data['phone']??''}'}],title:'Chọn nhà cung cấp',counts:_history.partyCounts('purchase'),recent:_history.partyRecent('purchase'));
-                      if(id!=null&&mounted)setState(()=>partyId=id);
-                    },
+                    label:Text(selected.isEmpty?(_selectedSupplier?['name']??'Tìm nhà cung cấp'):'${selected.first.data['name']}',overflow:TextOverflow.ellipsis),
+                    onPressed:()=>_choosePurchaseSupplier(docs),
                   )),
                     Align(
                       alignment: Alignment.centerLeft,
                       child: TextButton.icon(
-                          onPressed: () => openMasterData(2),
+                          onPressed: () async => _selectPurchaseSupplier(await _addPurchaseSupplier(context,'')),
                           icon: const Icon(Icons.person_add_alt_1_outlined),
                           label: const Text('Thêm nhà cung cấp')),
                     ),

@@ -42,6 +42,19 @@ Future<void> main() async {
       expectedActor:sync.currentUser!.uid,id:'quick_product_wrong_unit',name:'Cá chim kiểm thử',category:'Hải sản',unit:'con');}
     catch(e){wrongUnit=e.toString().contains('đơn vị');}
     check(wrongUnit,'Duplicate incompatible unit rejected');
+    final supplier=await FamilyApi.createSupplierForPurchase(expectedHousehold:sync.householdId!,
+      expectedActor:sync.currentUser!.uid,id:'quick_supplier_smoke',name:'NCC kiểm thử nhanh',phone:'0987654321',address:'Test');
+    check(supplier['id']=='quick_supplier_smoke','Quick supplier created with stable ID');
+    final supplierRetry=await FamilyApi.createSupplierForPurchase(expectedHousehold:sync.householdId!,
+      expectedActor:sync.currentUser!.uid,id:'quick_supplier_smoke',name:'NCC kiểm thử nhanh',phone:'0987654321',address:'Test');
+    check(supplierRetry['id']==supplier['id'],'Quick supplier retry does not duplicate');
+    check(!(await FamilyApi.collection('balances').doc('supplier_quick_supplier_smoke').get(const GetOptions(source:Source.server))).exists,'Quick supplier alone does not create debt');
+    var supplierDuplicate=false;
+    try{await FamilyApi.createSupplierForPurchase(expectedHousehold:sync.householdId!,
+      expectedActor:sync.currentUser!.uid,id:'quick_supplier_duplicate',name:'NCC trùng',phone:'+84987654321',address:'Test');}
+    catch(e){supplierDuplicate=e.toString().contains('tương tự');}
+    check(supplierDuplicate,'Quick supplier duplicate phone blocked');
+    check(!(await FamilyApi.collection('suppliers').doc('quick_supplier_duplicate').get(const GetOptions(source:Source.server))).exists,'Duplicate supplier not created');
     final stock = FamilyApi.collection('stock').doc('p1');
     final balance = FamilyApi.collection('balances');
     final orders = FamilyApi.collection('orders');
@@ -75,6 +88,7 @@ Future<void> main() async {
     await sync.login('partner@example.test', 'test-only-password');
     final secondUid = sync.currentUser!.uid;
     check(firstUid != secondUid && sync.householdId == 'smoke_household', 'Distinct accounts share the same household');
+    check((await FamilyApi.collection('suppliers').doc('quick_supplier_smoke').get(const GetOptions(source:Source.server))).data()?['name']=='NCC kiểm thử nhanh','Second account sees newly created supplier');
     final partnerQuick=await FamilyApi.createProductForPurchase(expectedHousehold:sync.householdId!,
       expectedActor:sync.currentUser!.uid,id:'quick_product_partner',name:'Cá chim kiểm thử',category:'Hải sản',unit:'kg');
     check(!partnerQuick.created&&partnerQuick.id==quick.id,'Second account sees and reuses added product');

@@ -1,4 +1,6 @@
 import 'money_input.dart';
+import 'quick_supplier_form.dart';
+import 'customer_search.dart';
 import 'field_caption.dart';
 import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
@@ -71,6 +73,33 @@ class _PurchaseEditScreenState extends State<PurchaseEditScreen> {
     if(!mounted||t==null)return;
     setState(()=>date=DateTime(d.year,d.month,d.day,t.hour,t.minute));
   }
+  Future<Map<String,String>?> _addSupplier(BuildContext dialogContext,String query)async{
+    if(saving||!validSession||!mounted)return null;
+    final id=const Uuid().v4();
+    return showQuickSupplier(dialogContext,query:query,save:(name,phone,address){
+      if(!validSession||!mounted)throw StateError('Đăng nhập lại trước khi sửa.');
+      return FamilyApi.createSupplierForPurchase(expectedHousehold:household!,expectedActor:owner!,
+        id:id,name:name,phone:phone,address:address);
+    });
+  }
+  void _selectSupplier(Map<String,String>? result){
+    if(result==null||!mounted||!validSession)return;
+    setState((){
+      if(!suppliers.any((s)=>s['id']==result['id']))suppliers.add(result);
+      party=result['id'];
+    });
+  }
+  String _supplierLabel(){
+    for(final s in suppliers){if(s['id']==party)return '${s['name']??s['id']}';}
+    return 'Tìm nhà cung cấp';
+  }
+  Future<void> _pickSupplier()async{
+    final result=await chooseSupplier(context,[for(final s in suppliers){
+      'id':'${s['id']}','name':'${s['name']??s['id']}','phone':'${s['phone']??''}',
+    }],onAdd:_addSupplier);
+    _selectSupplier(result);
+  }
+
   Future<void> _save() async {
     if(saving||!validSession||order==null)return;
     setState((){saving=true;error=null;});
@@ -100,9 +129,12 @@ class _PurchaseEditScreenState extends State<PurchaseEditScreen> {
         ListView(padding:const EdgeInsets.all(16),children:[
           const Text('Chỉ sửa phiếu chưa phát sinh giao dịch tồn kho hoặc thanh toán công nợ sau khi nhập. Lịch sử trước khi sửa được lưu.'),
           const SizedBox(height:12),
-          FieldCaption(label: 'Nhà cung cấp', child: DropdownButtonFormField<String>(value:party,isExpanded:true,decoration:const InputDecoration(),
-            items:[for(final s in suppliers)DropdownMenuItem(value:s['id'] as String,child:Text('${s['name']??s['id']}'))],
-            onChanged:saving?null:(v)=>setState(()=>party=v))),
+          FieldCaption(label: 'Nhà cung cấp', child: OutlinedButton.icon(
+            onPressed:saving?null:_pickSupplier,icon:const Icon(Icons.storefront_outlined),
+            label:Text(_supplierLabel(),overflow:TextOverflow.ellipsis))),
+          Align(alignment:Alignment.centerLeft,child:TextButton.icon(
+            onPressed:saving?null:()async=>_selectSupplier(await _addSupplier(context,'')),
+            icon:const Icon(Icons.person_add_alt_1_outlined),label:const Text('Thêm nhà cung cấp'))),
           const SizedBox(height:10),
           OutlinedButton.icon(onPressed:saving?null:_pickDate,icon:const Icon(Icons.calendar_today),label:Text('Ngày nhập: ${DateFormat('dd/MM/yyyy HH:mm').format(date)}')),
           for(var i=0;i<lines.length;i++)Card(child:Padding(padding:const EdgeInsets.all(12),child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[

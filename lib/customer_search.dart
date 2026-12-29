@@ -89,44 +89,67 @@ class CustomerSearch {
 
 }
 
-/// Dùng chung khi chọn khách hàng cho phiếu bán và thu tiền.
-Future<String?> chooseCustomer(BuildContext context, List<Map<String, String>> people, {String title = 'Chọn khách hàng', Map<String,int> counts = const {}, Map<String,int> recent = const {}}) {
-  return showModalBottomSheet<String>(
+/// Supplier selection returns a record, not a name, so the purchase keeps
+/// the same shared document ID after adding a supplier.
+Future<Map<String,String>?> chooseSupplier(BuildContext context, List<Map<String, String>> people, {
+  Map<String,int> counts = const {}, Map<String,int> recent = const {},
+  required Future<Map<String,String>?> Function(BuildContext context,String query) onAdd,
+}) {
+  return showModalBottomSheet<Map<String,String>>(
     context: context, isScrollControlled: true, showDragHandle: true,
-    builder: (ctx) => Padding(padding: EdgeInsets.only(bottom:MediaQuery.viewInsetsOf(ctx).bottom),child:FractionallySizedBox(heightFactor: .76, child: _CustomerPicker(people: people,title:title,counts:counts,recent:recent))),
+    builder: (ctx) => Padding(
+      padding: EdgeInsets.only(bottom:MediaQuery.viewInsetsOf(ctx).bottom),
+      child: FractionallySizedBox(heightFactor: MediaQuery.viewInsetsOf(ctx).bottom > 0 ? .92 : .76,
+        child: _SupplierPicker(people:people,counts:counts,recent:recent,onAdd:onAdd))),
   );
 }
 
-class _CustomerPicker extends StatefulWidget {
+class _SupplierPicker extends StatefulWidget {
   final List<Map<String, String>> people;
-  final String title;
   final Map<String,int> counts, recent;
-  const _CustomerPicker({required this.people,required this.title,required this.counts,required this.recent});
-  @override State<_CustomerPicker> createState() => _CustomerPickerState();
+  final Future<Map<String,String>?> Function(BuildContext context,String query) onAdd;
+  const _SupplierPicker({required this.people,required this.counts,required this.recent,required this.onAdd});
+  @override State<_SupplierPicker> createState()=>_SupplierPickerState();
 }
-class _CustomerPickerState extends State<_CustomerPicker> {
+class _SupplierPickerState extends State<_SupplierPicker> {
   String query = '';
+  bool adding=false;
   final controller = TextEditingController();
   @override void dispose() { controller.dispose(); super.dispose(); }
+
+  Future<void> _add()async{
+    if(adding)return;
+    FocusScope.of(context).unfocus();
+    setState(()=>adding=true);
+    try{
+      final result=await widget.onAdd(context,query.trim());
+      if(mounted&&result!=null)Navigator.pop(context,result);
+    }finally{if(mounted)setState(()=>adding=false);}
+  }
+
   @override Widget build(BuildContext context) {
     final results = CustomerSearch.ordered(widget.people, query, name:(p)=>p['name']??'', phone:(p)=>p['phone']??'', count:(p)=>widget.counts[p['id']]??0, recent:(p)=>widget.recent[p['id']]??0);
-    return SafeArea(child: Padding(padding: const EdgeInsets.all(16), child: Column(children: [
-      Text(widget.title, style: Theme.of(context).textTheme.titleLarge),
-      const SizedBox(height: 12),
-      TextField(controller:controller, onChanged: (s) => setState(() => query=s),
-        keyboardType: TextInputType.text,
-        decoration: InputDecoration(prefixIcon: const Icon(Icons.search), hintText: 'Tên, tên không dấu hoặc SĐT', suffixIcon: query.isEmpty ? null : IconButton(tooltip:'Xóa tìm kiếm', icon:const Icon(Icons.clear), onPressed:(){controller.clear();setState(()=>query='');}), border: const OutlineInputBorder())),
-      const SizedBox(height: 8),
-      Align(alignment:Alignment.centerLeft,child:Text(query.trim().isEmpty?'Gợi ý theo giao dịch, sau đó A–Z':'Kết quả: ${results.length}',style:Theme.of(context).textTheme.bodySmall)),
-      Expanded(child: results.isEmpty
-        ? const Center(child: Text('Không tìm thấy đối tác'))
-        : ListView.builder(itemCount: results.length, itemBuilder: (ctx, i) {
-          final p=results[i];
-          return ListTile(leading: const CircleAvatar(child: Icon(Icons.person_outline)),
-            title: Text(p['name'] ?? ''), subtitle: Text([p['phone']??'', if((widget.counts[p['id']]??0)>0) '${widget.counts[p['id']]} giao dịch'].where((v)=>v.isNotEmpty).join(' · ')),
-            trailing: const Icon(Icons.chevron_right),
-            onTap: () => Navigator.of(ctx).pop(p['id']));
-        })),
-    ])));
+    // One scroll surface, including the header, keeps the add button reachable
+    // even on small phones with the keyboard showing.
+    return SafeArea(child:CustomScrollView(slivers:[
+      SliverPadding(padding:const EdgeInsets.fromLTRB(16,4,16,8),sliver:SliverToBoxAdapter(child:Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
+        Text('Chọn nhà cung cấp',style:Theme.of(context).textTheme.titleLarge,textAlign:TextAlign.center),
+        const SizedBox(height:12),
+        TextField(controller:controller,enabled:!adding,onChanged:(s)=>setState(()=>query=s),
+          decoration:InputDecoration(prefixIcon:const Icon(Icons.search),hintText:'Tên, tên không dấu hoặc SĐT',suffixIcon:query.isEmpty?null:IconButton(tooltip:'Xóa tìm kiếm',icon:const Icon(Icons.clear),onPressed:(){controller.clear();setState(()=>query='');}))),
+        const SizedBox(height:8),
+        FilledButton.tonalIcon(onPressed:adding?null:_add,icon:const Icon(Icons.person_add_alt_1),label:const Text('Thêm nhà cung cấp mới')),
+        const SizedBox(height:8),
+        Text(query.trim().isEmpty?'Gợi ý theo giao dịch, sau đó A–Z':'Kết quả: ${results.length}',style:Theme.of(context).textTheme.bodySmall),
+      ]))),
+      if(results.isEmpty)const SliverToBoxAdapter(child:Padding(padding:EdgeInsets.all(24),child:Text('Không tìm thấy nhà cung cấp. Bấm Thêm nhà cung cấp mới để lưu.',textAlign:TextAlign.center))),
+      SliverPadding(padding:const EdgeInsets.fromLTRB(16,0,16,16),sliver:SliverList(delegate:SliverChildBuilderDelegate((ctx,i){
+        final p=results[i];
+        final detail=[p['phone']??'',if((widget.counts[p['id']]??0)>0)'${widget.counts[p['id']]} giao dịch'].where((v)=>v.isNotEmpty).join(' · ');
+        return ListTile(leading:const CircleAvatar(child:Icon(Icons.person_outline)),
+          title:Text(p['name']??''),subtitle:detail.isEmpty?null:Text(detail),trailing:const Icon(Icons.chevron_right),
+          onTap:adding?null:()=>Navigator.pop(context,p));
+      },childCount:results.length))),
+    ]));
   }
 }
