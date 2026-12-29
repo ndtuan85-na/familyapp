@@ -156,5 +156,19 @@ class SaleWorkflowContract(unittest.TestCase):
         self.assertIn("bool get delivered => status == 'confirmed'", REPORT)
         self.assertIn("bool get pending => status == 'pending'", REPORT)
 
+    def test_quick_product_only_in_purchase_and_no_stock_post(self):
+        self.assertIn("onCreate: kind=='purchase'?_createPurchaseProduct:null",CREATE)
+        self.assertIn("kind=='sale' && selectableDocs.isEmpty",CREATE)
+        self.assertIn("if (docs.isEmpty && kind != 'purchase')",CREATE)
+        self.assertIn("QuickProductDialog(initialName:query",CREATE)
+        self.assertIn("Navigator.pop(context,_MasterRecord(result.id,result.data))",CREATE)
+        quick=API.split('static Future<QuickProductResult> createProductForPurchase',1)[1].split('/// Delete a master record',1)[0]
+        self.assertIn("FamilyServer.runTransaction<QuickProductResult>",quick)
+        self.assertIn("Source.server",quick)
+        self.assertIn("created:false",quick)
+        self.assertNotIn("collection('stock')",quick)
+        self.assertNotIn("collection('balances')",quick)
+        self.assertIn("tx.set(target",quick)
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

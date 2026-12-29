@@ -23,3 +23,6 @@ Xem HUONG_DAN_DON_CHUA_GIAO.md về quy tắc gộp và giới hạn kiểm th�
 
 ## Cảnh báo kho hàng — 29/12/2026
 Trang chủ / tab Kho → Cảnh báo kho hàng: sắp hết, hết hàng, đã giữ hết, tồn lâu, đủ hàng và cần đối chiếu. Tồn kê không quá 1 đơn vị chuẩn hoặc 15 ngày không có nhập/xuất thực tế là ngưỡng mặc định. Chỉ đọc dữ liệu hiện có, giữ nguyên toàn bộ nghiệp vụ và Version 9.9.9 Build 999. Xem HUONG_DAN_CANH_BAO_KHO.md.
+
+## Thêm hải sản ngay trong phiếu nhập — 29/12/2026
+Trong Nhập hàng → Tìm và chọn hải sản → Thêm hải sản mới. Tự điền tên tìm kiếm, chọn đơn vị, lưu danh mục và tự chọn vào dòng nhập; giữ nguyên các dòng và dữ liệu đã nhập. Cần mạng để lưu danh mục, kiểm tra trùng tên trước khi tạo; không ghi kho/công nợ cho tới khi lưu phiếu nhập. Xem HUONG_DAN_THEM_HAI_SAN_KHI_NHAP.md.

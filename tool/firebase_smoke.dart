@@ -30,6 +30,18 @@ Future<void> main() async {
     final sync = CloudSync.instance;
     sync.ready = true;
     await sync.login('smoke@example.test', 'test-only-password');
+    final quick=await FamilyApi.createProductForPurchase(expectedHousehold:sync.householdId!,
+      expectedActor:sync.currentUser!.uid,id:'quick_product_smoke',name:'Cá chim kiểm thử',category:'Hải sản',unit:'kg');
+    check(quick.created&&quick.id=='quick_product_smoke','Quick purchase catalog created');
+    check(!(await FamilyApi.collection('stock').doc(quick.id).get(const GetOptions(source:Source.server))).exists,'Quick catalog does not post stock');
+    final repeated=await FamilyApi.createProductForPurchase(expectedHousehold:sync.householdId!,
+      expectedActor:sync.currentUser!.uid,id:'quick_product_other',name:'  CÁ CHIM  KIỂM THỬ  ',category:'Không ghi đè',unit:'kg');
+    check(!repeated.created&&repeated.id==quick.id&&repeated.data['category']=='Hải sản','Exact duplicate reuses original without overwrite');
+    var wrongUnit=false;
+    try{await FamilyApi.createProductForPurchase(expectedHousehold:sync.householdId!,
+      expectedActor:sync.currentUser!.uid,id:'quick_product_wrong_unit',name:'Cá chim kiểm thử',category:'Hải sản',unit:'con');}
+    catch(e){wrongUnit=e.toString().contains('đơn vị');}
+    check(wrongUnit,'Duplicate incompatible unit rejected');
     final stock = FamilyApi.collection('stock').doc('p1');
     final balance = FamilyApi.collection('balances');
     final orders = FamilyApi.collection('orders');
@@ -63,6 +75,9 @@ Future<void> main() async {
     await sync.login('partner@example.test', 'test-only-password');
     final secondUid = sync.currentUser!.uid;
     check(firstUid != secondUid && sync.householdId == 'smoke_household', 'Distinct accounts share the same household');
+    final partnerQuick=await FamilyApi.createProductForPurchase(expectedHousehold:sync.householdId!,
+      expectedActor:sync.currentUser!.uid,id:'quick_product_partner',name:'Cá chim kiểm thử',category:'Hải sản',unit:'kg');
+    check(!partnerQuick.created&&partnerQuick.id==quick.id,'Second account sees and reuses added product');
     check((await stock.get(const GetOptions(source: Source.server))).data()?['qtyMilli']==5000, 'Partner sees first member purchase');
     check((await orders.doc('purchase_smoke_001').get()).data()?['createdBy']==firstUid, 'Purchase ownership retained');
     final sale = <String,dynamic>{

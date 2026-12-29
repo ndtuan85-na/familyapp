@@ -1,3 +1,5 @@
+import 'quick_product_form.dart';
+import 'product_catalog_identity.dart';
 import 'money_input.dart';
 import 'field_caption.dart';
 import 'ledger_screen.dart';
@@ -480,15 +482,27 @@ class _BookkeepingState extends State<BookkeepingScreen> {
     if(mounted)setState((){newCustomer=chosen;partyId=null;});
   }
 
+  Future<QuickProductResult> _createPurchaseProduct(
+      String id,String name,String category,String unit) async {
+    final h=_formHousehold,actor=_formOwner;
+    if(kind!='purchase'||h==null||actor==null||!mounted||
+        actor!=CloudSync.instance.currentUser?.uid||h!=CloudSync.instance.householdId){
+      throw StateError('Đăng nhập lại và mở phiếu nhập mới.');
+    }
+    return FamilyApi.createProductForPurchase(expectedHousehold:h,expectedActor:actor,
+        id:id,name:name,category:category,unit:unit);
+  }
+
   Future<void> _chooseProduct(List<_MasterRecord> docs, int index) async {
     final line = lines[index];
     final selected = await showModalBottomSheet<_MasterRecord>(
       context: context,
       isScrollControlled: true,
       showDragHandle: true,
-      builder: (_) => _ProductPicker(products: docs, kind: kind, counts: _history.productCounts(kind), recent: _history.productRecent(kind), preferred: _history.partnerProducts(kind, partyId), stock: _stockQuantities, stockFromCache: _stockFromCache),
+      builder: (_) => _ProductPicker(products: docs, kind: kind, counts: _history.productCounts(kind), recent: _history.productRecent(kind), preferred: _history.partnerProducts(kind, partyId), stock: _stockQuantities, stockFromCache: _stockFromCache, onCreate: kind=='purchase'?_createPurchaseProduct:null),
     );
-    if (selected == null || !mounted || !lines.contains(line)) return;
+    if (selected == null || !mounted || !lines.contains(line) ||
+        _formOwner!=CloudSync.instance.currentUser?.uid || _formHousehold!=CloudSync.instance.householdId) return;
     final data = selected.data;
     setState(() {
       line.product = selected.id; line.manualPrice=false;
@@ -717,7 +731,7 @@ class _BookkeepingState extends State<BookkeepingScreen> {
                     : _cachedProducts;
                 if (remote == null && !_cacheLoaded)
                   return const LinearProgressIndicator();
-                if (docs.isEmpty) {
+                if (docs.isEmpty && kind != 'purchase') {
                   return Card(
                     child: Padding(
                       padding: const EdgeInsets.all(16),
@@ -777,7 +791,7 @@ class _BookkeepingState extends State<BookkeepingScreen> {
                                                   : lines[i].productName),
                                           overflow: TextOverflow.ellipsis,
                                         )),
-                                    onPressed: selectableDocs.isEmpty
+                                    onPressed: kind=='sale' && selectableDocs.isEmpty
                                         ? null
                                         : () =>
                                             _chooseProduct(selectableDocs, i),
@@ -1120,7 +1134,8 @@ class _ProductPicker extends StatefulWidget {
   final String kind;
   final Map<String,int> counts, recent, preferred, stock;
   final bool stockFromCache;
-  const _ProductPicker({required this.products, required this.kind, required this.counts, required this.recent, required this.preferred, required this.stock, required this.stockFromCache});
+  final Future<QuickProductResult> Function(String id,String name,String category,String unit)? onCreate;
+  const _ProductPicker({required this.products, required this.kind, required this.counts, required this.recent, required this.preferred, required this.stock, required this.stockFromCache,this.onCreate});
   @override
   State<_ProductPicker> createState() => _ProductPickerState();
 }
@@ -1128,6 +1143,23 @@ class _ProductPicker extends StatefulWidget {
 class _ProductPickerState extends State<_ProductPicker> {
   String query = '';
   final controller = TextEditingController();
+  bool creating=false;
+  Future<void> _addProduct()async{
+    final create=widget.onCreate;
+    if(create==null||creating)return;
+    // Keep the same request ID during dialog retries after an uncertain save.
+    final id=const Uuid().v4();
+    FocusScope.of(context).unfocus();
+    setState(()=>creating=true);
+    try{
+      final result=await showDialog<QuickProductResult>(
+        context:context,barrierDismissible:false,
+        builder:(_)=>QuickProductDialog(initialName:query,save:(n,c,u)=>create(id,n,c,u)),
+      );
+      if(!mounted||result==null)return;
+      Navigator.pop(context,_MasterRecord(result.id,result.data));
+    }finally{if(mounted)setState(()=>creating=false);}
+  }
   @override void dispose(){controller.dispose();super.dispose();}
   @override
   Widget build(BuildContext context) {
@@ -1153,6 +1185,10 @@ class _ProductPickerState extends State<_ProductPicker> {
                     hintText: 'Tên hoặc nhóm hải sản')),
             const SizedBox(height: 8),
             Align(alignment:Alignment.centerLeft,child:Text(query.trim().isEmpty?'Gợi ý: mặt hàng thường giao dịch':'Kết quả: ${matches.length}',style:Theme.of(context).textTheme.bodySmall)),
+            if(widget.kind=='purchase'&&widget.onCreate!=null)
+              Padding(padding:const EdgeInsets.symmetric(vertical:6),child:SizedBox(width:double.infinity,child:
+                FilledButton.tonalIcon(onPressed:creating?null:_addProduct,icon:const Icon(Icons.add),
+                  label:const Text('Thêm hải sản mới')))),
             Expanded(
                 child: matches.isEmpty
                     ? const Center(child: Text('Không tìm thấy mặt hàng.'))

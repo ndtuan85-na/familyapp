@@ -4,6 +4,7 @@ import 'cloud_sync.dart';
 import 'order_amount.dart';
 import 'sale_stock.dart';
 import 'server_transaction.dart';
+import 'product_catalog_identity.dart';
 
 class FamilyApi {
   static String get household =>
@@ -925,6 +926,48 @@ class FamilyApi {
       tx.set(ref, {...body, 'updatedAt': serverStamp},
           SetOptions(merge: true));
       return true;
+    });
+  }
+
+  /// Create a missing catalog item from a purchase draft, or reuse the exact
+  /// existing name. No stock/debt/cash is posted here. The household transaction
+  /// marker serializes competing catalog writes; the lookup is done on each
+  /// retry after reading that marker so two phones cannot create the same name
+  /// through this route. Existing catalog records are never overwritten.
+  static Future<QuickProductResult> createProductForPurchase({
+    required String expectedHousehold, required String expectedActor,
+    required String id, required String name, required String category, required String unit,
+  }) async {
+    FamilyServer.session(expectedHousehold, expectedActor);
+    final cleanName = _text(name,'Tên hải sản',max:120);
+    final cleanCategory = _text(category,'Nhóm',max:120);
+    final cleanUnit = _text(unit,'Đơn vị chuẩn',max:30);
+    final key = productNameKey(cleanName);
+    final ref = FamilyServer.root(expectedHousehold).collection('products');
+    final target = ref.doc(_text(id,'Mã mặt hàng',max:100));
+    return FamilyServer.runTransaction<QuickProductResult>((tx) async {
+      FamilyServer.session(expectedHousehold,expectedActor);
+      final all = await ref.get(const GetOptions(source:Source.server));
+      FamilyServer.session(expectedHousehold,expectedActor);
+      final matches = all.docs.where((d)=>productNameKey('${d.data()['name']??''}')==key).toList();
+      if(matches.length>1)throw StateError('Có nhiều mặt hàng trùng tên. Hủy và chọn đúng mặt hàng trong danh mục.');
+      if(matches.isNotEmpty){
+        final existing=await tx.get(matches.single.reference);
+        final data=existing.data();
+        if(data==null||productNameKey('${data['name']??''}')!=key)throw StateError('Danh mục vừa thay đổi. Hãy thử lại.');
+        if(productNameKey('${data['baseUnit']??''}')!=productNameKey(cleanUnit)){
+          throw StateError('Tên này đã có với đơn vị ${data['baseUnit']??''}. Chọn đúng đơn vị hoặc đặt tên phân biệt.');
+        }
+        return QuickProductResult(existing.id,data,created:false);
+      }
+      final old=await tx.get(target);
+      if(old.exists)throw StateError('Mã danh mục đã dùng. Kiểm tra tên và mở lại hộp thêm.');
+      final data=<String,dynamic>{
+        'name':cleanName,'category':cleanCategory,'baseUnit':cleanUnit,
+        'units':<String,dynamic>{},
+      };
+      tx.set(target,{...data,'updatedAt':serverStamp});
+      return QuickProductResult(target.id,data,created:true);
     });
   }
 
