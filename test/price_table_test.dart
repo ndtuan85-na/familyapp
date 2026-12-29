@@ -40,4 +40,11 @@ void main(){
     expect(xml,isNot(contains('190.000')));
     expect(xml,contains('Bảng giá sỉ'));
   });
+  testWidgets('Price PNG renders with Flutter engine', (tester) async {
+    final bytes = await tester.runAsync(() => customerPricesPng(
+      customerPriceRows(sample,false),wholesale:false,date:DateTime(2026,12,29),page:1,pages:1));
+    expect(bytes,isNotNull);
+    expect(bytes!.take(8).toList(),[137,80,78,71,13,10,26,10]);
+    expect(bytes.length,greaterThan(100));
+  });
 }

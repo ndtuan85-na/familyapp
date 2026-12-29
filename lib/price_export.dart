@@ -20,7 +20,7 @@ Future<Uint8List> customerPricesPng(List<CustomerPrice> rows,{required bool whol
   const ink=Color(0xff193b36),green=Color(0xff08766c),orange=Color(0xffaa631e),rule=Color(0xffd6e5df);
   final color=wholesale?orange:green;
   TextPainter layout(String text,double w,{double size=24,Color color=ink,bool bold=false,TextAlign align=TextAlign.left}){
-    return TextPainter(text:TextSpan(text:text,style:TextStyle(fontSize:size,color:color,fontWeight:bold?FontWeight.w700:FontWeight.w400)),textDirection:TextDirection.ltr,textAlign:align)..layout(minWidth:w,maxWidth:w);
+    return TextPainter(text:TextSpan(text:text,style:TextStyle(fontSize:size,color:color,fontWeight:bold?FontWeight.w700:FontWeight.w400)),textDirection:ui.TextDirection.ltr,textAlign:align)..layout(minWidth:w,maxWidth:w);
   }
   final nameTexts=[for(final r in rows)layout(r.name,nameWidth-24,bold:true)];
   final unitTexts=[for(final r in rows)layout(r.unit,unitWidth-10,size:20)];
