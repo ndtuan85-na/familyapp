@@ -1,3 +1,5 @@
+import 'stock_alert_screen.dart';
+import 'stock_alerts.dart';
 import 'business_controls.dart';
 import 'growth_dashboard.dart';
 import 'inventory_report_screen.dart';
@@ -167,6 +169,7 @@ class _FamilyHomeScreenState extends State<FamilyHomeScreen> with WidgetsBinding
     _tile('Đơn bán & giao hàng', 'Chưa giao, đã giao, quá hẹn · xuất danh sách', Icons.local_shipping_outlined, const OrderManagementScreen(initialKind: 'sale')),
     ],
     _tile('Xem đơn chưa giao', 'Xem gọn theo khách · xuất Excel · soạn hàng', Icons.local_shipping_outlined, const SalesDeliveryScreen(pendingOnly: true)),
+    _tile('Cảnh báo kho hàng', 'Sắp hết · hết hàng · tồn lâu', Icons.warning_amber_rounded, const StockAlertScreen()),
     _heading('Thu chi & báo cáo'),
     _tile('Ghi chi phí', 'Tiền xe, giao hàng và chi phí khác', Icons.payments_outlined, const ExpenseManagementScreen(startWithAdd: true)),
     _tile('Chi phí & lợi nhuận', 'Báo cáo theo kỳ', Icons.query_stats, const ExpenseManagementScreen()),
@@ -185,6 +188,7 @@ class _FamilyHomeScreenState extends State<FamilyHomeScreen> with WidgetsBinding
 
   Widget _inventory() => Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
     _heading('Kho hàng'),
+    _tile('Cảnh báo kho hàng', 'Sắp hết · hết hàng · tồn lâu', Icons.warning_amber_rounded, const StockAlertScreen()),
     _tile('Nhập – xuất – tồn', 'Tổng hợp theo kỳ, xuất CSV mở bằng Excel', Icons.analytics_outlined, const InventoryReportScreen()),
     _tile('Bảng giá', 'Tra cứu và cập nhật giá bán', Icons.price_change_outlined, const PriceListScreen()),
     _tile('Danh mục hải sản', 'Quản lý mặt hàng và đơn vị', Icons.inventory_2_outlined, const MasterDataScreen()),
@@ -485,13 +489,26 @@ class _OverviewDataState extends State<_OverviewData> {
       final available = data.docs.where((d) => amount(d.data()['qtyMilli']) > 0).length;
       final value = data.docs.fold<int>(0, (sum, d) => sum + amount(d.data()['valueVnd']));
       final unknown = data.metadata.isFromCache && data.docs.isEmpty;
-      return Card(child: ListTile(
+      final lowCount = data.docs.where((d) {
+        final q = StockQuantity.from(d.data());
+        if(q.physical==0 && q.held==0 && amount(d.data()['version'])==0) return false;
+        return q.level==StockLevel.low || q.level==StockLevel.soldOut || q.level==StockLevel.reserved || q.level==StockLevel.inconsistent;
+      }).length;
+      return Column(children:[
+      if(!unknown&&lowCount>0) Card(color:StatusPill.colors(StatusTone.attention).$1,child:ListTile(
+        leading:Icon(Icons.warning_amber_rounded,color:StatusPill.colors(StatusTone.attention).$2),
+        title:Text('$lowCount mặt hàng cần kiểm tra lượng tồn',style:const TextStyle(fontWeight:FontWeight.w800)),
+        subtitle:Text(data.metadata.isFromCache||data.metadata.hasPendingWrites?'Dữ liệu đệm · mở cảnh báo để xem':'Sắp hết, hết hàng, giữ hết hoặc cần đối chiếu'),
+        trailing:const Icon(Icons.chevron_right),onTap:()=>Navigator.push(context,MaterialPageRoute(builder:(_)=>const StockAlertScreen())),
+      )),
+      Card(child: ListTile(
         leading: _iconBox(Icons.inventory_2_outlined),
         title: const Text('Giá trị tồn kho', style: TextStyle(fontWeight: FontWeight.w700)),
         subtitle: Text(unknown ? 'Chưa có số liệu máy chủ' : '$available mặt hàng còn tồn${data.metadata.isFromCache ? ' · dữ liệu đệm' : ''}'),
         trailing: Text(unknown ? '—' : _vnd(value), style: const TextStyle(fontWeight: FontWeight.w800, color: _green)),
         onTap: widget.onStock,
-      ));
+      )),
+      ]);
     }),
 
   ]);

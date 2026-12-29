@@ -29,4 +29,17 @@ class NavigationContract(unittest.TestCase):
         for token in ('CustomerSearch.matches','PhoneContactsScreen()','contactsSharePhone','_partyForm(id:doc.id,existing:row)','PartyDebtScreen(','_stream(\'balances\')','FamilyApi.deleteMasterItem(kind, id)','requireExisting:id!=null'):
             self.assertIn(token,master)
         self.assertIn('if(requireExisting&&!old.exists)',read('lib/v2_api.dart'))
+    def test_stock_alert_navigation_and_read_only(self):
+        home=read('lib/family_home.dart')
+        self.assertGreaterEqual(home.count("_tile('Cảnh báo kho hàng'"),2)
+        self.assertIn('StockQuantity.from(d.data())',home)
+        alerts=read('lib/stock_alert_screen.dart')
+        self.assertIn("StockAlertScreen",alerts)
+        self.assertIn("snapshots(includeMetadataChanges:true)",alerts)
+        self.assertNotIn('runTransaction',alerts)
+        self.assertNotIn('FamilyApi.',alerts)
+        self.assertIn("StockLevel.reserved",alerts)
+        logic=read('lib/stock_alerts.dart')
+        self.assertIn("doc['status'] != 'posted'",logic)
+        self.assertIn("physical - held",logic)
 if __name__=='__main__':unittest.main(verbosity=2)

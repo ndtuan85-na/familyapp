@@ -20,3 +20,6 @@ mỗi khách một dòng, hai cột tên và danh sách hàng, thêm cột lưu 
 Xem Chi tiết đơn để sửa/xác nhận/hủy; Soạn hàng để cộng theo mặt hàng toàn danh sách.
 Sao chép danh sách để gửi Zalo. CSV chi tiết cũ vẫn giữ.
 Xem HUONG_DAN_DON_CHUA_GIAO.md về quy tắc gộp và giới hạn kiểm thử.
+
+## Cảnh báo kho hàng — 29/12/2026
+Trang chủ / tab Kho → Cảnh báo kho hàng: sắp hết, hết hàng, đã giữ hết, tồn lâu, đủ hàng và cần đối chiếu. Tồn kê không quá 1 đơn vị chuẩn hoặc 15 ngày không có nhập/xuất thực tế là ngưỡng mặc định. Chỉ đọc dữ liệu hiện có, giữ nguyên toàn bộ nghiệp vụ và Version 9.9.9 Build 999. Xem HUONG_DAN_CANH_BAO_KHO.md.
