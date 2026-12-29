@@ -53,6 +53,11 @@ jobs:
       - name: Run Flutter unit tests
         run: flutter test
 
+      - name: Verify pending orders Excel workbook
+        run: |
+          dart run tool/pending_xlsx_smoke.dart "$RUNNER_TEMP/pending-orders.xlsx"
+          python3 tool/pending_xlsx_smoke.py "$RUNNER_TEMP/pending-orders.xlsx"
+
       - name: Test SQLite in isolated Chromium before publishing
         run: |
           flutter build web --release --target tool/sqlite_smoke.dart --base-href /familyapp/ --output build/sqlite-smoke

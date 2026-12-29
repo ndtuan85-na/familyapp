@@ -11,3 +11,12 @@ Bản Spark Analytics: thống nhất Tuấn/Uyên, đầy đủ 6 nhóm phân t
 - [Kết quả kiểm thử](KIEM_THU_SPARK.md)
 
 Các README phiên bản cũ và thư mục functions/ chỉ giữ để đối chiếu lịch sử; không dùng khi triển khai bản này. Không triển khai Functions, không bật Blaze.
+
+## Xem đơn chưa giao và xuất Excel — 29/12/2026
+Trang chủ hoặc tab Phiếu → **Xem đơn chưa giao**. Mặc định Xem gọn:
+mỗi khách một dòng, ví dụ "Nguyễn Văn A: 1 kg cá thu; 0,5 kg mực".
+Lọc ngày/tên/mặt hàng như trước. **Xuất Excel (.xlsx)** xuất cùng tập đơn đã lọc,
+mỗi khách một dòng, hai cột tên và danh sách hàng, thêm cột lưu ý đồng bộ hoặc dòng thiếu dữ liệu.
+Xem Chi tiết đơn để sửa/xác nhận/hủy; Soạn hàng để cộng theo mặt hàng toàn danh sách.
+Sao chép danh sách để gửi Zalo. CSV chi tiết cũ vẫn giữ.
+Xem HUONG_DAN_DON_CHUA_GIAO.md về quy tắc gộp và giới hạn kiểm thử.

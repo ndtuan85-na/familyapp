@@ -20,7 +20,7 @@ class SaleWorkflowContract(unittest.TestCase):
         self.assertIn("'Lưu đơn hàng'", form)
 
     def test_separate_confirmation_and_filtering(self):
-        self.assertIn("filter = widget.initialFilter", DELIVERY)
+        self.assertIn("filter = widget.pendingOnly ? SaleFilter.pending : widget.initialFilter", DELIVERY)
         self.assertIn("SaleFilter.pending", DELIVERY)
         self.assertIn("sync.queueOrderAction(confirm ? 'confirmOrder' : 'cancelOrder'", DELIVERY)
         self.assertIn("onPressed: enabled ? () => _action([row], confirm: true) : null", DELIVERY)
