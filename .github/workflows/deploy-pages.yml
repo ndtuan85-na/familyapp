@@ -63,6 +63,8 @@ jobs:
           dart run tool/preorder_smoke.dart
           dart run tool/preorder_xlsx_smoke.dart "$RUNNER_TEMP/supplier-demand.xlsx"
           python3 tool/preorder_xlsx_smoke.py "$RUNNER_TEMP/supplier-demand.xlsx"
+          dart run tool/delivery_groups_smoke.dart "$RUNNER_TEMP/delivery-groups"
+          python3 tool/delivery_groups_smoke.py "$RUNNER_TEMP/delivery-groups"
 
       - name: Test SQLite in isolated Chromium before publishing
         run: |

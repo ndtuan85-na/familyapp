@@ -7,6 +7,7 @@ import 'ledger_screen.dart';
 import 'expense_management_screen.dart';
 import 'customer_search.dart';
 import 'preorder_logic.dart';
+import 'customer_group_picker.dart';
 import 'suggestion_history.dart';
 import 'price_backup_screen.dart';
 import 'dart:async';
@@ -406,6 +407,19 @@ class _BookkeepingState extends State<BookkeepingScreen> {
     }
   }
 
+  Future<void> _changeSaleGroup(List<_MasterRecord> docs,Map<String,dynamic>? customer) async {
+    final id=partyId, fresh=newCustomer;
+    if(id==null&&fresh==null)return;
+    final before=customerGroup(customer??fresh);
+    final next=await pickCustomerGroup(context,current:before,options:customerGroups(docs.map((d)=>d.data)),customerName:'${customer?['name']??fresh?['name']??'khách hàng'}',updatesCustomer:id!=null);
+    if(next==null||!mounted||id!=partyId||fresh!=newCustomer||_formOwner!=CloudSync.instance.currentUser?.uid||_formHousehold!=CloudSync.instance.householdId)return;
+    if(fresh!=null){setState(()=>newCustomer={...fresh,'group':next});return;}
+    setState(()=>busy=true);
+    try{await FamilyApi.changeCustomerGroup(id!,before,next);message('Đã lưu nhóm khách: $next');}
+    catch(e){message('Chưa lưu được nhóm: $e');}
+    finally{if(mounted)setState(()=>busy=false);}
+  }
+
   Future<void> _chooseSaleCustomer(List<_MasterRecord> docs) async {
     final choice = await showModalBottomSheet<_CustomerChoice>(
       context: context,
@@ -709,6 +723,13 @@ class _BookkeepingState extends State<BookkeepingScreen> {
                       label: Text(caption, overflow: TextOverflow.ellipsis),
                       onPressed: () => _chooseSaleCustomer(docs),
                     ),
+                    if(newCustomer!=null||selected.isNotEmpty) Card(child:ListTile(
+                      leading:const Icon(Icons.groups_outlined),
+                      title:const Text('Nhóm khách / khu giao hàng'),
+                      subtitle:Text(customerGroup(newCustomer??selected.first.data)),
+                      trailing:const Icon(Icons.edit_outlined),
+                      onTap:()=>_changeSaleGroup(docs,selected.isEmpty?null:selected.first.data),
+                    )),
                     TextButton.icon(icon:const Icon(Icons.contacts_outlined),label:const Text('Chọn từ danh bạ điện thoại'),
                       onPressed:()=>_choosePhoneContact(docs)),
 

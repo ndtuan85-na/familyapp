@@ -1,20 +1,7 @@
 import 'pending_order_summary.dart';
 import 'order_amount.dart';
 
-const defaultCustomerGroups = [
-  'Khu A',
-  'Khu B',
-  'Khu xạ trị',
-  'Ngoại viện',
-  'Chưa phân nhóm',
-];
-String customerGroup(Map? data) {
-  final name = '${data?['group'] ?? data?['counterpartyGroup'] ?? ''}'.trim();
-  return name.isEmpty ? 'Chưa phân nhóm' : name;
-}
-
-List<String> customerGroups(Iterable<Map> rows) =>
-    {...defaultCustomerGroups, ...rows.map(customerGroup)}.toList();
+export 'customer_groups.dart';
 int preorderInt(dynamic value) => (value as num?)?.toInt() ?? 0;
 List<Map<String, dynamic>> preorderLines(Map row) => [
   for (final l in row['lines'] as List? ?? [])

@@ -87,7 +87,7 @@ void main(){
     final xml=entries['xl/worksheets/sheet1.xml']!;
     expect(xml,contains('1 kg cá thu; 0,5 kg mực'));
     expect(xml,contains('1 lít nước mắm'));
-    expect(xml,contains('A1:C4'));
+    expect(xml,contains('A1:D4'));
     expect(xml, isNot(contains('9 kg cá thu')));
     expect(RegExp('<row r=').allMatches(xml).length,4);
   });

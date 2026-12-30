@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'dart:typed_data';
 import 'pending_order_summary.dart';
 import 'preorder_logic.dart';
+import 'sales_report.dart';
 
 String _xml(String value) {
   final clean = String.fromCharCodes(value.runes.where((c) =>
@@ -17,6 +18,7 @@ String _xml(String value) {
 Uint8List pendingOrdersXlsx(List<PendingCustomerSummary> groups, {
   required bool cached, required String Function(String) localLabel,
 }) {
+  groups=groupedPendingSummaries(groups).values.expand((g)=>g).toList();
   const maxCell = 32767;
   String cell(String col, int row, String value, int style) {
     if (value.length > maxCell) throw StateError('Danh sách một khách quá dài cho một ô Excel. Hãy lọc phạm vi nhỏ hơn.');
@@ -28,9 +30,9 @@ Uint8List pendingOrdersXlsx(List<PendingCustomerSummary> groups, {
       '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
       '<sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews>'
       '<sheetFormatPr defaultRowHeight="18"/>'
-      '<cols><col min="1" max="1" width="29" customWidth="1"/><col min="2" max="2" width="80" customWidth="1"/>'
-      '<col min="3" max="3" width="44" customWidth="1"/></cols><sheetData>');
-  sheet.write('<row r="1" ht="24" customHeight="1">${cell('A',1,'Tên khách hàng',1)}${cell('B',1,'Danh sách hàng chưa giao',1)}${cell('C',1,'Lưu ý',1)}</row>');
+      '<cols><col min="1" max="1" width="25" customWidth="1"/><col min="2" max="2" width="29" customWidth="1"/>'
+      '<col min="3" max="3" width="80" customWidth="1"/><col min="4" max="4" width="44" customWidth="1"/></cols><sheetData>');
+  sheet.write('<row r="1" ht="24" customHeight="1">${cell('A',1,'Nhóm khách',1)}${cell('B',1,'Tên khách hàng',1)}${cell('C',1,'Danh sách hàng chưa giao',1)}${cell('D',1,'Lưu ý',1)}</row>');
   for (var i = 0; i < groups.length; i++) {
     final row = i + 2, g = groups[i];
     final items = g.items.isEmpty ? 'Chưa có thông tin hàng' : g.items;
@@ -38,9 +40,9 @@ Uint8List pendingOrdersXlsx(List<PendingCustomerSummary> groups, {
     final lines = [(items.length / 70).ceil(), (g.name.length / 25).ceil(), (warning.length / 38).ceil(), 1]
         .reduce((a, b) => a > b ? a : b);
     final height = (lines * 19 + 8).clamp(27, 409);
-    sheet.write('<row r="$row" ht="$height" customHeight="1">${cell('A',row,g.name,2)}${cell('B',row,items,2)}${cell('C',row,warning,2)}</row>');
+    sheet.write('<row r="$row" ht="$height" customHeight="1">${cell('A',row,g.group,2)}${cell('B',row,g.name,2)}${cell('C',row,items,2)}${cell('D',row,warning,2)}</row>');
   }
-  sheet.write('</sheetData><autoFilter ref="A1:C${groups.length+1}"/></worksheet>');
+  sheet.write('</sheetData><autoFilter ref="A1:D${groups.length+1}"/></worksheet>');
   return _workbook(sheet.toString(),'Đơn chưa giao');
 }
 
@@ -132,4 +134,25 @@ Uint8List supplierDemandXlsx(List<SupplierDemand> rows,{required bool shortageOn
   for(var i=0;i<rows.length;i++){final x=rows[i],r=i+2;sheet.write('<row r="$r" ht="38" customHeight="1">${cell('A',r,x.name,2)}${cell('B',r,'${pendingQuantity(shortageOnly?x.shortage:x.requested)} ${x.unit}',2)}${cell('C',r,x.noteText,2)}</row>');}
   sheet.write('</sheetData></worksheet>');
   return _workbook(sheet.toString(),'Gom hàng');
+}
+
+/// Detailed filtered sales, in the same group and within-group order as the screen.
+Uint8List groupedSalesXlsx(List<SaleRow> rows,DateTime now,{required bool cached,required String Function(String) localLabel}) {
+  final ordered=sortedSaleGroups(rows);
+  if(ordered.length>=1048576)throw StateError('Danh sách vượt giới hạn dòng Excel.');
+  String cell(String col,int row,String value,int style) {
+    if(value.length>32767)throw StateError('Nội dung quá dài cho một ô Excel.');
+    return '<c r="$col$row" s="$style" t="inlineStr"><is><t xml:space="preserve">${_xml(value)}</t></is></c>';
+  }
+  final sheet=StringBuffer('<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews><cols><col min="1" max="1" width="24" customWidth="1"/><col min="2" max="2" width="28" customWidth="1"/><col min="3" max="3" width="25" customWidth="1"/><col min="4" max="4" width="80" customWidth="1"/><col min="5" max="5" width="21" customWidth="1"/><col min="6" max="7" width="25" customWidth="1"/><col min="8" max="8" width="45" customWidth="1"/><col min="9" max="9" width="30" customWidth="1"/></cols><sheetData>');
+  final headers=['Nhóm khách','Tên khách','Trạng thái','Hàng hóa','Thành tiền (đ)','Số điện thoại','Hẹn giao','Ghi chú / lưu ý','Mã đơn'];
+  sheet.write('<row r="1" ht="24" customHeight="1">${List.generate(headers.length,(i)=>cell(String.fromCharCode(65+i),1,headers[i],1)).join()}</row>');
+  for(var i=0;i<ordered.length;i++){
+    final row=ordered[i],r=i+2;
+    final warning=[row.note,if(cached)'Dữ liệu có thể chưa mới nhất',localLabel(row.id)].where((x)=>x.isNotEmpty).join('; ');
+    final height=((row.items.length/68).ceil()*19+8).clamp(27,409);
+    sheet.write('<row r="$r" ht="$height" customHeight="1">${cell('A',r,row.group,2)}${cell('B',r,row.name,2)}${cell('C',r,row.statusLabel(now),2)}${cell('D',r,row.items,2)}<c r="E$r" s="3"><v>${row.total}</v></c>${cell('F',r,row.phone,2)}${cell('G',r,row.scheduled?.toLocal().toIso8601String()??'',2)}${cell('H',r,warning,2)}${cell('I',r,row.id,2)}</row>');
+  }
+  sheet.write('</sheetData><autoFilter ref="A1:I${ordered.length+1}"/></worksheet>');
+  return _workbook(sheet.toString(),'Đơn bán theo nhóm');
 }

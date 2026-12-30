@@ -1,3 +1,4 @@
+import 'customer_groups.dart';
 // Read-only report projection. Never modifies stock, balance, or status.
 enum SaleFilter { pending, delivered, overdue, cancelled, all }
 enum SaleDateBasis { scheduled, created, confirmed }
@@ -18,6 +19,7 @@ class SaleRow {
   final Map<String,dynamic> data;
   final Map<String,dynamic> customer;
   final DateTime? Function(dynamic) dateOf;
+  String get group => saleCustomerGroup(customer,data);
   String get status => _text(data['status']);
   bool get pending => status == 'pending';
   bool get delivered => status == 'confirmed';
@@ -70,6 +72,15 @@ class SaleRow {
   }).join('; ');
 }
 
+// Preserve the supplied within-group order (priority, date or value).
+Map<String,List<SaleRow>> groupedSaleRows(Iterable<SaleRow> rows) {
+  final groups=<String,List<SaleRow>>{};
+  for(final row in rows){(groups[row.group]??=[]).add(row);}
+  final keys=groups.keys.toList()..sort(compareCustomerGroups);
+  return {for(final key in keys)key:groups[key]!};
+}
+List<SaleRow> sortedSaleGroups(Iterable<SaleRow> rows)=>groupedSaleRows(rows).values.expand((x)=>x).toList();
+
 // CSV is explicitly UTF-8 BOM for Excel. Prevent spreadsheet formula injection
 // in arbitrary names, phones, addresses and notes. Phone stays textual.
 String _csvText(String value, {bool phone = false}) {
@@ -83,13 +94,13 @@ String salesCsv(List<SaleRow> rows, DateTime now, String Function(DateTime?) for
     {required bool cached, required String Function(String) actorLabel, String Function(String)? localActionLabel}) {
   final output = StringBuffer('\uFEFF');
   output.writeln([
-    'Mã đơn','Trạng thái','Tên người mua','Số điện thoại','Địa chỉ','Mặt hàng',
+    'Mã đơn','Trạng thái','Tên người mua','Nhóm khách','Số điện thoại','Địa chỉ','Mặt hàng',
     'Ngày lập','Hẹn giao','Xác nhận giao','Tiền hàng (đ)','Giảm giá (đ)','Phụ thu (đ)',
     'Thành tiền (đ)','Đã thu khi lập (đ)','Còn phải thu khi lập (đ)','Người lập','Người xác nhận','Ghi chú giao','Thao tác chờ trên máy','Nguồn'
   ].map((v)=>_csvText(v)).join(','));
-  for (final row in rows) {
+  for (final row in sortedSaleGroups(rows)) {
     final cells = [
-      _csvText(row.id),_csvText(row.statusLabel(now)),_csvText(row.name),_csvText(row.phone,phone:true),
+      _csvText(row.id),_csvText(row.statusLabel(now)),_csvText(row.name),_csvText(row.group),_csvText(row.phone,phone:true),
       _csvText(row.address),_csvText(row.items),_csvText(formatDate(row.created)),_csvText(formatDate(row.scheduled)),
       _csvText(formatDate(row.confirmed)),'${row.gross}','${row.discount}','${row.surcharge}','${row.total}','${row.paid}','${row.unpaidAtOrder}',
       _csvText(actorLabel(row.creator)),_csvText(actorLabel(row.confirmer)),_csvText(row.note),

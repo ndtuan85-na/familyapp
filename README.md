@@ -1,3 +1,7 @@
+# Cập nhật 9.9.9 Build 999 — Nhóm khách và giao hàng
+
+[Xem hướng dẫn cập nhật một lần, sử dụng và kiểm thử](HUONG_DAN_NHOM_KHACH_GIAO_HANG_999.md). Giữ nguyên Firebase Spark và Rules của bản SPARK_PREORDERS.
+
 # Cập nhật 9.9.9 Build 999 — Đặt hàng trước
 
 Xem [Hướng dẫn cập nhật, sử dụng và kiểm thử](HUONG_DAN_DAT_HANG_TRUOC_999.md) trước khi push. Cần Publish Firestore Rules mới một lần, vẫn Spark miễn phí.

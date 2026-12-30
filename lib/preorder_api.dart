@@ -56,10 +56,15 @@ class PreorderApi {
           throw StateError('Danh mục hàng hoặc đơn vị đã thay đổi.');
         cooked.add({...l, 'productName': p['name']});
       }
+      final resolvedGroup = party == null ? customerGroup(data) :
+          (data['groupBefore']==null?activeCustomerGroup(party,old??data):resolveCustomerGroup(party,data['groupBefore'] as String?,data['group'] as String?));
+      if(party!=null && data['groupBefore']!=null && (resolvedGroup!=customerGroup(party)||!party.containsKey('group'))) {
+        tx.update(r.collection('customers').doc(partyId),{'group':resolvedGroup,'updatedAt':serverStamp});
+      }
       tx.set(ref, {
-        ...data,
+        'counterpartyId':partyId, 'phone':party?['phone']??data['phone']??'', 'note':data['note']??'',
         'counterpartyName': party?['name'] ?? name,
-        'group': party == null ? customerGroup(data) : customerGroup(party),
+        'group': resolvedGroup,
         'lines': cooked,
         'status': 'open',
         'revision': revision + 1,
@@ -194,9 +199,7 @@ class PreorderApi {
         'counterpartyName': party?['name'] ?? name,
         'counterpartyPhone': party?['phone'] ?? old['phone'] ?? '',
         'counterpartyAddress': party?['address'] ?? '',
-        'counterpartyGroup': party == null
-            ? customerGroup(old)
-            : customerGroup(party),
+        'counterpartyGroup': activeCustomerGroup(party,old),
         'deliveryNote': old['note'] ?? '',
         'lines': priced,
         'grossVnd': orderGross(priced.map((l) => preorderInt(l['total']))),

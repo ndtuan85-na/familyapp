@@ -11,6 +11,7 @@ import 'package:intl/intl.dart';
 import 'cloud_sync.dart';
 import 'customer_search.dart';
 import 'preorder_logic.dart';
+import 'customer_group_picker.dart';
 import 'models.dart';
 import 'pending_sync_screen.dart';
 import 'sales_export.dart';
@@ -29,8 +30,9 @@ String _date(DateTime? d) => d == null ? '' : DateFormat('dd/MM/yyyy HH:mm').for
 DateTime? _timestamp(dynamic x) => x is Timestamp ? x.toDate().toLocal() : x is String ? DateTime.tryParse(x)?.toLocal() : null;
 
 class SalesDeliveryScreen extends StatefulWidget {
-  const SalesDeliveryScreen({super.key, this.initialFilter = SaleFilter.pending, this.pendingOnly = false});
+  const SalesDeliveryScreen({super.key, this.initialFilter = SaleFilter.pending, this.pendingOnly = false,this.initialGroup=''});
   final bool pendingOnly;
+  final String initialGroup;
   final SaleFilter initialFilter;
   @override
   State<SalesDeliveryScreen> createState() => _SalesDeliveryScreenState();
@@ -44,7 +46,8 @@ class _SalesDeliveryScreenState extends State<SalesDeliveryScreen> {
   SaleDateBasis basis = SaleDateBasis.scheduled;
   SaleSort sort=SaleSort.priority;
   DateTimeRange? range;
-  String query = '', group='';
+  String query = '';
+  late String group=widget.initialGroup;
   bool packing = false, detail = false;
   final Map<String, String> packed = {};
   final busy = <String>{}, selected = <String>{};
@@ -213,6 +216,19 @@ class _SalesDeliveryScreenState extends State<SalesDeliveryScreen> {
     }
   }
 
+  Future<void> _exportGrouped(List<SaleRow> rows,DateTime now,bool cached) async {
+    if(!validSession||rows.isEmpty)return;
+    try {
+      await exportPendingXlsx('TamAn_don_ban_theo_nhom_${DateFormat('yyyyMMdd_HHmmss').format(now)}.xlsx',groupedSalesXlsx(rows,now,cached:cached,localLabel:_localLabel));
+      if(mounted)_message('Đã xuất Excel theo nhóm.');
+    }catch(e){if(mounted)_message('Chưa xuất được Excel: $e');}
+  }
+  Future<void> _copyGrouped(List<PendingCustomerSummary> groups,bool cached) async {
+    if(!validSession||groups.isEmpty)return;
+    try{await Clipboard.setData(ClipboardData(text:groupedPendingText(groups,cached:cached,localLabel:_localLabel)));if(mounted)_message('Đã sao chép theo nhóm để gửi Zalo.');}
+    catch(_){if(mounted)_message('Không sao chép được danh sách.');}
+  }
+
   @override
   Widget build(BuildContext context) {
     if (!validSession || orders == null || customers == null) {
@@ -222,7 +238,7 @@ class _SalesDeliveryScreenState extends State<SalesDeliveryScreen> {
     return Scaffold(
       appBar: AppBar(title: Text(widget.pendingOnly ? 'Đơn chưa giao' : 'Đơn bán & giao hàng'), actions: [
         if (!widget.pendingOnly) IconButton(tooltip: 'Xem đơn chưa giao', icon: const Icon(Icons.list_alt),
-          onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const SalesDeliveryScreen(pendingOnly: true)))),
+          onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => SalesDeliveryScreen(pendingOnly: true,initialGroup:group)))),
         IconButton(tooltip: 'Phiếu chờ đồng bộ', icon: const Icon(Icons.cloud_upload_outlined),
           onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const PendingSyncScreen()))),
       ]),
@@ -240,10 +256,14 @@ class _SalesDeliveryScreenState extends State<SalesDeliveryScreen> {
             final row=doc.data();
             return SaleRow(doc.id,row,contacts['${row['counterpartyId']}'] ?? const <String,dynamic>{},_timestamp);
           }).toList();
-          final byRange = all.where((row) => (group.isEmpty||customerGroup(row.customer.isEmpty?row.data:row.customer)==group) && row.inRange(basis,range?.start,range?.end)
+          final availableGroups=customerGroups([...contacts.values,...all.map((r)=>{'group':r.group}),if(group.isNotEmpty){'group':group}]);
+          final activeGroup=availableGroups.contains(group)?group:'';
+          final byRange = all.where((row) => (activeGroup.isEmpty||row.group==activeGroup) && row.inRange(basis,range?.start,range?.end)
             && (CustomerSearch.matches(row.name,row.phone,query) || (query.trim().isNotEmpty && CustomerSearch.matches(row.items,'',query)))).toList();
-          final rows = byRange.where((row)=>row.matches(filter,now)).toList()
+          final ordered = byRange.where((row)=>row.matches(filter,now)).toList()
             ..sort((a,b)=>compareSaleRows(a,b,now,sort));
+          final byGroup=groupedSaleRows(ordered);
+          final rows=byGroup.values.expand((r)=>r).toList();
           final includedSelected = rows.where((r)=>selected.contains(r.id) && r.pending && !localActions.containsKey(r.id)).toList();
           final groups = pendingSummaries(rows);
           final total=rows.fold<int>(0,(sum,r)=>sum+r.total);
@@ -263,7 +283,7 @@ class _SalesDeliveryScreenState extends State<SalesDeliveryScreen> {
                 const SizedBox(height: 10),
                 TextField(onChanged:(v)=>setState((){query=v;selected.clear();}), decoration: const InputDecoration(prefixIcon: Icon(Icons.search), hintText:'Tên, số điện thoại, mặt hàng')),
                 const SizedBox(height:8),
-                FieldCaption(label:'Nhóm khách',child:DropdownButtonFormField<String>(value:customerGroups(contacts.values).contains(group)?group:'',isExpanded:true,items:[const DropdownMenuItem(value:'',child:Text('Tất cả nhóm')),for(final g in customerGroups(contacts.values))DropdownMenuItem(value:g,child:Text(g))],onChanged:(v)=>setState((){group=v??'';selected.clear();}))),
+                FieldCaption(label:'Lọc theo nhóm / khu giao hàng',child:DropdownButtonFormField<String>(key:ValueKey(activeGroup),value:activeGroup,isExpanded:true,items:[const DropdownMenuItem(value:'',child:Text('Tất cả nhóm')),for(final g in availableGroups)DropdownMenuItem(value:g,child:Text(g))],onChanged:(v)=>setState((){group=v??'';selected.clear();packed.clear();}))),
                 FieldCaption(label: 'Sắp xếp', child: DropdownButtonFormField<SaleSort>(value:sort,isExpanded:true,decoration:const InputDecoration(prefixIcon:Icon(Icons.sort)),items:const [
                   DropdownMenuItem(value:SaleSort.priority,child:Text('Ưu tiên giao hàng')),
                   DropdownMenuItem(value:SaleSort.newest,child:Text('Đơn mới nhất')),
@@ -297,29 +317,22 @@ class _SalesDeliveryScreenState extends State<SalesDeliveryScreen> {
                 const Text('Tổng giá trị đơn theo bộ lọc, không phải số tiền đã thu hay công nợ hiện tại.',style:TextStyle(fontSize:12)),
                 const SizedBox(height:8),
                 if (widget.pendingOnly) ...[
-                  Text('${unknown?'—':groups.length} khách hàng',style:const TextStyle(fontWeight:FontWeight.w700)),
+                  Text('${unknown?'—':groups.length} khách hàng · ${byGroup.length} nhóm',style:const TextStyle(fontWeight:FontWeight.w700)),
                   const SizedBox(height:8),
-                  FilledButton.icon(onPressed:unknown||groups.isEmpty?null:()=>_exportPending(groups,now,cached),icon:const Icon(Icons.file_download_outlined),label:const Text('Xuất Excel (.xlsx)')),
+                  FilledButton.icon(onPressed:unknown||groups.isEmpty?null:()=>_exportPending(groups,now,cached),icon:const Icon(Icons.file_download_outlined),label:const Text('Xuất Excel theo nhóm (.xlsx)')),
                   OutlinedButton.icon(onPressed:unknown||rows.isEmpty?null:()=>_export(rows,now,cached),icon:const Icon(Icons.download_outlined),label:const Text('Xuất CSV chi tiết từng đơn')),
                 ] else ...[
-                  FilledButton.icon(onPressed:unknown||rows.isEmpty?null:()=>_export(rows,now,cached),icon:const Icon(Icons.download_outlined),label:const Text('Xuất danh sách CSV')),
-                  OutlinedButton.icon(onPressed:()=>Navigator.push(context, MaterialPageRoute(builder: (_) => const SalesDeliveryScreen(pendingOnly: true))),icon:const Icon(Icons.list_alt),label:const Text('Xem gọn đơn chưa giao')),
+                  FilledButton.icon(onPressed:unknown||rows.isEmpty?null:()=>_exportGrouped(rows,now,cached),icon:const Icon(Icons.file_download_outlined),label:const Text('Xuất Excel theo nhóm')),
+                  OutlinedButton.icon(onPressed:unknown||rows.isEmpty?null:()=>_export(rows,now,cached),icon:const Icon(Icons.download_outlined),label:const Text('Xuất danh sách CSV')),
+                  if(groups.isNotEmpty)TextButton.icon(onPressed:unknown?null:()=>_copyGrouped(groups,cached),icon:const Icon(Icons.copy),label:const Text('Sao chép đơn chưa giao theo nhóm')),
+                  OutlinedButton.icon(onPressed:()=>Navigator.push(context, MaterialPageRoute(builder: (_) => SalesDeliveryScreen(pendingOnly: true,initialGroup:group))),icon:const Icon(Icons.list_alt),label:const Text('Xem gọn đơn chưa giao')),
                 ],
               ]))),
               if(widget.pendingOnly) Wrap(spacing:8, runSpacing:4, children:[
                 ChoiceChip(label:const Text('Xem gọn'),selected:!packing&&!detail,onSelected:(_)=>setState((){packing=false;detail=false;selected.clear();})),
                 ChoiceChip(label:const Text('Chi tiết đơn'),selected:!packing&&detail,onSelected:(_)=>setState((){packing=false;detail=true;})),
                 ChoiceChip(label:const Text('Soạn hàng'),selected:packing,onSelected:(_)=>setState((){packing=true;detail=false;selected.clear();})),
-                TextButton.icon(onPressed:unknown||groups.isEmpty?null:() async {
-                  final text=groups.map((g){
-                    final warning=g.warning(cached:cached,localLabel:_localLabel);
-                    return warning.isEmpty?g.description:'${g.description} [$warning]';
-                  }).join('\n');
-                  try {
-                    await Clipboard.setData(ClipboardData(text:text));
-                    if(mounted) _message('Đã sao chép danh sách để gửi Zalo.');
-                  } catch (_) { _message('Không sao chép được danh sách.'); }
-                },icon:const Icon(Icons.copy),label:const Text('Sao chép danh sách')),
+                TextButton.icon(onPressed:unknown||groups.isEmpty?null:()=>_copyGrouped(groups,cached),icon:const Icon(Icons.copy),label:const Text('Sao chép theo nhóm')),
               ]),
               if(includedSelected.isNotEmpty && !packing && (!widget.pendingOnly || detail)) Card(child:Padding(padding:const EdgeInsets.all(10),child:Wrap(spacing:8,runSpacing:8,children:[
                 TextButton(onPressed:()=>setState(selected.clear),child:Text('Bỏ chọn (${includedSelected.length})')),
@@ -328,22 +341,26 @@ class _SalesDeliveryScreenState extends State<SalesDeliveryScreen> {
               if(unknown)
                 const Card(child:ListTile(title:Text('Chưa có danh sách xác nhận từ máy chủ'),subtitle:Text('Kết nối mạng để xem đơn của cả hai thành viên.')))
               else if(rows.isEmpty) const Card(child:ListTile(title:Text('Không có đơn phù hợp')))
-              else if(widget.pendingOnly && packing) ..._packingCards(rows)
-              else if(widget.pendingOnly && !detail) ...groups.map((g) {
-                final warning = g.warning(cached:cached,localLabel:_localLabel);
-                return Card(child:Padding(padding:const EdgeInsets.all(14),child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
-                  Text.rich(TextSpan(children:[
-                    TextSpan(text:'${g.name}: ',style:const TextStyle(fontWeight:FontWeight.w800,color:_green)),
-                    TextSpan(text:g.items.isEmpty?'Chưa có thông tin hàng':g.items),
-                  ]),style:const TextStyle(fontSize:16,height:1.5)),
-                  if(warning.isNotEmpty) Padding(padding:const EdgeInsets.only(top:6),child:Text(warning,style:const TextStyle(color:Color(0xffa65a0b),fontSize:12))),
-                ])));
-              })
-              else if(widget.pendingOnly) ...pendingCustomers(rows).values.map((group)=>Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
-                Padding(padding:const EdgeInsets.all(8),child:Text('${group.first.name} · ${group.length} đơn',style:const TextStyle(fontWeight:FontWeight.bold,color:_green))),
-                for(final row in group) _rowCard(row,now,od.metadata.isFromCache||od.metadata.hasPendingWrites),
-              ]))
-              else for(final row in rows) _rowCard(row,now,od.metadata.isFromCache||od.metadata.hasPendingWrites),
+              else for(final entry in byGroup.entries) ...[
+                _groupHeader(entry.key,entry.value),
+                if(widget.pendingOnly && packing) ..._packingCards(entry.value,entry.key)
+                else if(widget.pendingOnly && !detail) ...pendingSummaries(entry.value).map((g) {
+                  final warning = g.warning(cached:cached,localLabel:_localLabel);
+                  return Card(child:Padding(padding:const EdgeInsets.all(12),child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
+                    Text.rich(TextSpan(children:[
+                      TextSpan(text:'${g.name}: ',style:const TextStyle(fontWeight:FontWeight.w800,color:_green)),
+                      TextSpan(text:g.items.isEmpty?'Chưa có thông tin hàng':g.items),
+                    ]),style:const TextStyle(fontSize:16,height:1.5)),
+                    if(warning.isNotEmpty) Padding(padding:const EdgeInsets.only(top:6),child:Text(warning,style:const TextStyle(color:Color(0xffa65a0b),fontSize:12))),
+                    if(g.rows.first.customer.isNotEmpty) Align(alignment:Alignment.centerRight,child:TextButton.icon(onPressed:cached||busy.isNotEmpty?null:()=>_changeGroup(g.rows.first,availableGroups),icon:const Icon(Icons.edit_location_alt_outlined,size:16),label:const Text('Đổi nhóm'))),
+                  ])));
+                })
+                else if(widget.pendingOnly) ...pendingCustomers(entry.value).values.map((customerRows)=>Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
+                  Padding(padding:const EdgeInsets.all(8),child:Text('${customerRows.first.name} · ${customerRows.length} đơn',style:const TextStyle(fontWeight:FontWeight.bold,color:_green))),
+                  for(final row in customerRows) _rowCard(row,now,od.metadata.isFromCache||od.metadata.hasPendingWrites,availableGroups:availableGroups,groupCached:cached),
+                ]))
+                else for(final row in entry.value) _rowCard(row,now,od.metadata.isFromCache||od.metadata.hasPendingWrites,availableGroups:availableGroups,groupCached:cached),
+              ],
               const SizedBox(height:6),
               const Text('Đơn cũ đã xác nhận xuất được xếp vào Đã giao theo quy trình trước đây. Đơn chưa giao không làm giảm kho cho đến khi xác nhận.',style:TextStyle(fontSize:12,color:Colors.grey)),
             ],
@@ -353,19 +370,35 @@ class _SalesDeliveryScreenState extends State<SalesDeliveryScreen> {
     );
   }
 
-  List<Widget> _packingCards(List<SaleRow> rows) {
+  Widget _groupHeader(String name,List<SaleRow> rows) => Card(color:const Color(0xffd8ebe6),child:ListTile(
+    leading:const Icon(Icons.location_on_outlined,color:_green),
+    title:Text(name,style:const TextStyle(fontWeight:FontWeight.w800,color:_green)),
+    subtitle:Text('${rows.length} đơn · ${rows.map((r){final id=(r.data['counterpartyId']??'').toString();return id.isEmpty?r.id:id;}).toSet().length} khách · ${_vnd(rows.fold<int>(0,(sum,r)=>sum+r.total))}'),
+  ));
+  Future<void> _changeGroup(SaleRow row,List<String> groups) async {
+    final id='${row.data['counterpartyId']??''}';
+    if(id.isEmpty||row.customer.isEmpty||!validSession)return;
+    final before=customerGroup(row.customer);
+    final next=await pickCustomerGroup(context,current:before,options:groups,customerName:row.name);
+    if(next==null||!mounted||!validSession||busy.isNotEmpty)return;
+    setState(()=>busy.add('group:$id'));
+    try{await FamilyApi.changeCustomerGroup(id,before,next);if(mounted){setState((){selected.clear();packed.clear();});_message('Đã đổi nhóm ${row.name}: $next');}}
+    catch(e){_message('Chưa lưu được nhóm: $e');}
+    finally{if(mounted)setState(()=>busy.remove('group:$id'));}
+  }
+  List<Widget> _packingCards(List<SaleRow> rows,String groupName) {
     final items=packingItems(rows);
     return [const Padding(padding:EdgeInsets.all(8),child:Text('Đánh dấu soạn hàng chỉ lưu trong màn hình này, không xác nhận giao hoặc thay đổi kho.')),
       for(final entry in items.entries) CheckboxListTile(
-        key:ValueKey(entry.key),
-        value:packed[entry.key]=='${entry.value.milli}:${(entry.value.orders.toList()..sort()).join(',')}',
-        onChanged:(v)=>setState((){if(v==true){packed[entry.key]='${entry.value.milli}:${(entry.value.orders.toList()..sort()).join(',')}';}else{packed.remove(entry.key);}}),
+        key:ValueKey('$groupName|${entry.key}'),
+        value:packed['$groupName|${entry.key}']=='${entry.value.milli}:${(entry.value.orders.toList()..sort()).join(',')}',
+        onChanged:(v)=>setState((){if(v==true){packed['$groupName|${entry.key}']='${entry.value.milli}:${(entry.value.orders.toList()..sort()).join(',')}';}else{packed.remove('$groupName|${entry.key}');}}),
         title:Text(entry.value.description),
         subtitle:Text('${entry.value.orders.length} đơn'),
       )];
   }
 
-  Widget _rowCard(SaleRow row,DateTime now,bool orderCached) {
+  Widget _rowCard(SaleRow row,DateTime now,bool orderCached,{required List<String> availableGroups,required bool groupCached}) {
     final op=localActions[row.id];
     final enabled=row.pending && busy.isEmpty && op==null && !loadingLocal && !localError;
     final tone=row.overdue(now)?StatusTone.urgent:row.delivered?StatusTone.success:row.cancelled?StatusTone.neutral:StatusTone.info;
@@ -382,6 +415,7 @@ class _SalesDeliveryScreenState extends State<SalesDeliveryScreen> {
           subtitle:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
             Padding(padding:const EdgeInsets.symmetric(vertical:4),child:StatusPill(row.statusLabel(now),tone,overdue?Icons.warning_amber_rounded:row.delivered?Icons.check_circle_outline:row.cancelled?Icons.cancel_outlined:Icons.schedule)),
             if(overdue)Text('Trễ $delay',style:TextStyle(color:statusColor,fontWeight:FontWeight.w700)),
+            Text('Nhóm: ${row.group}',style:const TextStyle(color:_green,fontWeight:FontWeight.w600)),
             Text(row.phone.isEmpty?'Chưa có SĐT':row.phone),
             if(widget.pendingOnly) for(final line in row.lines) ...[Text('${pendingQuantity((line['quantityMilli'] as num?)?.toInt()??0)} ${line['unit']??''} ${line['productName']??line['productId']??'Mặt hàng'}'),if('${line['note']??''}'.isNotEmpty)Text('Ghi chú: ${line['note']}')],
             Text('Hẹn: ${row.scheduled==null?'Chưa rõ':_date(row.scheduled)}'),
@@ -394,7 +428,7 @@ class _SalesDeliveryScreenState extends State<SalesDeliveryScreen> {
           children:[
             Align(alignment:Alignment.centerLeft,child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
               if(row.address.isNotEmpty) Text('Địa chỉ: ${row.address}'),
-              Text('Nhóm: ${customerGroup(row.customer.isEmpty?row.data:row.customer)}'),
+              Text('Nhóm: ${row.group}'),
               if(row.note.isNotEmpty) Text('Ghi chú: ${row.note}'),
               Text('Người lập: ${_actor(row.creator)} · ${_date(row.created)}'),
               if(row.data['editedBy'] is String) Text('Sửa lần cuối: ${_actor(row.data['editedBy'] as String)} · ${_date(_timestamp(row.data['editedAt']))}'),
@@ -408,6 +442,7 @@ class _SalesDeliveryScreenState extends State<SalesDeliveryScreen> {
             ])),
             Wrap(spacing:8,runSpacing:8,children:[
               if(row.phone.isNotEmpty) TextButton.icon(onPressed:()async{try { await Clipboard.setData(ClipboardData(text:row.phone));_message('Đã sao chép số điện thoại'); } catch (_) { _message('Không sao chép được số điện thoại.'); }},icon:const Icon(Icons.copy,size:17),label:const Text('Số điện thoại')),
+              if(row.pending&&row.customer.isNotEmpty) TextButton.icon(onPressed:groupCached||busy.isNotEmpty?null:()=>_changeGroup(row,availableGroups),icon:const Icon(Icons.edit_location_alt_outlined),label:const Text('Đổi nhóm khách')),
               if(row.pending)
                 TextButton(onPressed:enabled?()=>_action([row],confirm:false):null,child:const Text('Hủy đơn')),
             ]),

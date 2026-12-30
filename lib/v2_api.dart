@@ -640,6 +640,9 @@ class FamilyApi {
       final productSnaps = await Future.wait(productRefs.map(tx.get));
       final stockSnaps = await Future.wait(stockRefs.map(tx.get));
       final balanceSnap = await tx.get(balanceRef);
+      final partyAtDelivery = o['kind']=='sale'
+          ? (await tx.get(scopedDoc('customers','${o['counterpartyId']}'))).data() : null;
+      final deliveryGroup=activeCustomerGroup(partyAtDelivery,o);
       final docSnap = await tx.get(docRef);
       if (docSnap.exists)
         throw StateError(
@@ -736,6 +739,7 @@ class FamilyApi {
       tx.set(docRef, {
         'kind': kind,
         'counterpartyId': o['counterpartyId'],
+        if (kind=='sale') 'counterpartyGroup':deliveryGroup,
         'relatedId': orderId,
         'lines': itemRows,
         'feeVnd': fee,
@@ -766,6 +770,7 @@ class FamilyApi {
       tx.update(orderRef, {
         'status': 'confirmed',
         if (kind == 'sale') 'deliveryConfirmed': true,
+        if (kind == 'sale') 'counterpartyGroup': deliveryGroup,
         if (kind == 'sale') 'paidVnd': paid,
         if (kind == 'sale') 'deliveryPaidVnd': extraPaid,
         if (kind == 'sale') 'deliveryPaymentMethod': deliveryMethod,
@@ -900,8 +905,22 @@ class FamilyApi {
     return s.exists ? {'id': s.id, ...s.data()!} : {};
   }
 
+  static Future<void> changeCustomerGroup(String id,String expected,String next) async {
+    final ref=_doc('customers',id);
+    final actor=uid,hid=household;
+    await FamilyServer.runTransaction((tx)async{
+      if(uid!=actor||household!=hid)throw StateError('Phiên đăng nhập đã thay đổi.');
+      final customer=(await tx.get(ref)).data();
+      if(customer==null)throw StateError('Khách không còn trong danh mục.');
+      final group=resolveCustomerGroup(customer,expected,next);
+      if(group!=customerGroup(customer)||!customer.containsKey('group')){
+        tx.update(ref,{'group':group,'updatedAt':serverStamp});
+      }
+    });
+  }
+
   static Future<void> master(
-      String kind, String id, Map<String, dynamic> data, {bool requireExisting=false}) async {
+      String kind, String id, Map<String, dynamic> data, {bool requireExisting=false,String? expectedCustomerGroup}) async {
     if (!['products', 'customers', 'suppliers'].contains(kind))
       throw ArgumentError('Danh mục không hợp lệ');
     final name = _text(data['name'], 'Tên', max: 120);
@@ -927,12 +946,18 @@ class FamilyApi {
     await FamilyServer.runTransaction<bool>((tx) async {
       final old = await tx.get(ref);
       if(requireExisting&&!old.exists)throw StateError('Đối tác đã bị xóa; tải lại danh sách.');
+      final updateBody=Map<String,dynamic>.of(body);
+      if(kind=='customers'&&old.exists&&expectedCustomerGroup!=null&&updateBody.containsKey('group')){
+        final requested=customerGroup(updateBody);
+        if(requested==expectedCustomerGroup)updateBody.remove('group');
+        else updateBody['group']=resolveCustomerGroup(old.data()!,expectedCustomerGroup,requested);
+      }
       if (kind == 'products' &&
           old.exists &&
           old.data()?['baseUnit'] != body['baseUnit'])
         throw StateError(
             'Không thể đổi đơn vị chuẩn sau khi đã dùng mặt hàng.');
-      tx.set(ref, {...body, 'updatedAt': serverStamp},
+      tx.set(ref, {...updateBody, 'updatedAt': serverStamp},
           SetOptions(merge: true));
       return true;
     });

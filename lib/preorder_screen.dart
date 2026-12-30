@@ -293,9 +293,9 @@ class _PreorderScreenState extends State<PreorderScreen> {
     Rows stocks,
     bool cached,
   ) {
-    final groups = customerGroups([...orders.values, ...customers.values]);
+    final groups = customerGroups([...orders.values, ...customers.values,if(group.isNotEmpty){'group':group}]);
     String groupOf(Map row) =>
-        customerGroup(customers[row['counterpartyId']] ?? row);
+        activeCustomerGroup(customers[row['counterpartyId']],row);
     final list =
         orders.entries
             .where(
@@ -316,6 +316,9 @@ class _PreorderScreenState extends State<PreorderScreen> {
             final x = a.value['createdAt'], y = b.value['createdAt'];
             return (x is Timestamp && y is Timestamp ? x.compareTo(y) : 0);
           });
+    final byGroup=<String,List<MapEntry<String,Map<String,dynamic>>>>{};
+    for(final e in list){(byGroup[groupOf(e.value)]??=[]).add(e);}
+    final keys=byGroup.keys.toList()..sort(compareCustomerGroups);
     return ListView(
       padding: const EdgeInsets.all(12),
       children: [
@@ -397,7 +400,19 @@ class _PreorderScreenState extends State<PreorderScreen> {
           '${list.length} đơn',
           style: Theme.of(context).textTheme.titleMedium,
         ),
-        for (final e in list)
+        if(list.isNotEmpty) TextButton.icon(
+          onPressed:() async {
+            final message=keys.map((g)=>[
+              '${g.toUpperCase()} — ${byGroup[g]!.length} đơn',
+              for(final e in byGroup[g]!) "${e.value['counterpartyName']}: ${preorderLines(e.value).map(_describe).join('; ')}${'${e.value['note']??''}'.isEmpty?'':' — ${e.value['note']}'}"
+            ].join('\n')).join('\n\n');
+            await Clipboard.setData(ClipboardData(text:message));
+            if(context.mounted)ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('Đã sao chép đặt trước theo nhóm.')));
+          },
+          icon:const Icon(Icons.copy),label:const Text('Sao chép đặt trước theo nhóm')),
+        for(final g in keys)...[
+          Card(color:const Color(0xffd8ebe6),child:ListTile(leading:const Icon(Icons.location_on_outlined),title:Text(g,style:const TextStyle(fontWeight:FontWeight.bold)),trailing:Text('${byGroup[g]!.length} đơn'))),
+        for (final e in byGroup[g]!)
           Card(
             child: Padding(
               padding: const EdgeInsets.all(12),
@@ -501,6 +516,7 @@ class _PreorderScreenState extends State<PreorderScreen> {
               ),
             ),
           ),
+        ],
         if (list.isEmpty)
           const Padding(
             padding: EdgeInsets.all(20),
@@ -527,7 +543,8 @@ class _PreorderEditor extends StatefulWidget {
 
 class _PreorderEditorState extends State<_PreorderEditor> {
   late String customer = '${widget.initial?['counterpartyId'] ?? ''}';
-  late String group = customerGroup(widget.initial);
+  late String group = activeCustomerGroup(widget.customers[customer],widget.initial??{});
+  String? groupBefore;
   late final name = TextEditingController(
         text: '${widget.initial?['counterpartyName'] ?? ''}',
       ),
@@ -609,7 +626,7 @@ class _PreorderEditorState extends State<_PreorderEditor> {
                   final c = widget.customers[customer]!;
                   name.text = '${c['name']}';
                   phone.text = '${c['phone'] ?? ''}';
-                  group = customerGroup(c);
+                  group = customerGroup(c);groupBefore=null;
                 }
               }),
             ),
@@ -627,7 +644,10 @@ class _PreorderEditorState extends State<_PreorderEditor> {
                   labelText: 'Số điện thoại (nếu có)',
                 ),
               ),
+            ],
+            const SizedBox(height:8),
               DropdownButtonFormField<String>(
+                key:ValueKey('group:$customer:$group'),
                 value: group,
                 isExpanded: true,
                 decoration: const InputDecoration(labelText: 'Nhóm khách'),
@@ -635,7 +655,7 @@ class _PreorderEditorState extends State<_PreorderEditor> {
                   for (final g in groups)
                     DropdownMenuItem(value: g, child: Text(g)),
                 ],
-                onChanged: (v) => setState(() => group = v ?? group),
+                onChanged: (v) => setState(() {if(customer.isNotEmpty)groupBefore??=customerGroup(widget.customers[customer]);group=v??group;}),
               ),
               TextButton(
                 onPressed: () async {
@@ -643,11 +663,11 @@ class _PreorderEditorState extends State<_PreorderEditor> {
                     context: context,
                     builder: (_) => const _NewGroupDialog(),
                   );
-                  if (n != null && mounted) setState(() => group = n);
+                  if (n != null && mounted) setState(() {if(customer.isNotEmpty)groupBefore??=customerGroup(widget.customers[customer]);group=n;});
                 },
                 child: const Text('+ Nhóm mới'),
               ),
-            ],
+            if(customer.isNotEmpty) const Text('Đổi nhóm sẽ cập nhật danh mục khách và các đơn chưa giao.',style:TextStyle(fontSize:12)),
             const SizedBox(height: 12),
             for (var i = 0; i < lines.length; i++)
               Card(
@@ -709,6 +729,7 @@ class _PreorderEditorState extends State<_PreorderEditor> {
                           'counterpartyName': name.text.trim(),
                           'phone': phone.text.trim(),
                           'group': group,
+                          if(groupBefore!=null)'groupBefore':groupBefore,
                           'note': note.text.trim(),
                           'lines': lines,
                         });
