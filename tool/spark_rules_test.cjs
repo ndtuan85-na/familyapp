@@ -85,6 +85,32 @@ async function main(){
  assert.equal((await getDoc(ref(b,'growthTargets','2026-12'))).data().orders,10);ok('Shared monthly goals');
  await reject(()=>setDoc(ref(b,'growthTargets','2026-12'),{revenue:-1,profit:0,orders:0,actor:b.uid,at:stamp()}),'Negative target denied');
  await reject(()=>setDoc(ref(c,'growthTargets','2026-12'),{revenue:100,profit:0,orders:0,actor:c.uid,at:stamp()}),'Outsider cannot write goals');
+ // Independent catalog: two phones share an empty group, without stock/cash writes.
+ const groupRef=(x,id)=>ref(x,'customerGroups',id);
+ const groupId=Buffer.from('khu c','utf8').toString('base64url');
+ const createGroup=(x,id,name,extra={})=>runTransaction(x.fs,async t=>{
+   const m=await t.get(mark(x)), g=await t.get(groupRef(x,id));
+   if(g.exists())return g.data().name;
+   t.update(mark(x),{version:m.data().version+1,actor:x.uid,at:stamp()});
+   t.set(groupRef(x,id),{name,createdBy:x.uid,createdAt:stamp(),...extra});
+   return name;
+ });
+ const stockBefore=(await getDoc(ref(a,'stock','p'))).data();
+ const fundsBefore=[(await getDoc(fund(a,a))).data().balance,(await getDoc(fund(a,b))).data().balance];
+ await Promise.all([createGroup(a,groupId,'Khu C'),createGroup(b,groupId,'Khu C')]);
+ assert.equal((await getDoc(groupRef(b,groupId))).data().name,'Khu C');
+ assert.equal((await getDocs(collection(b.fs,'households',hid,'customerGroups'))).size,1);
+ assert.deepEqual((await getDoc(ref(a,'stock','p'))).data(),stockBefore);
+ assert.deepEqual([(await getDoc(fund(a,a))).data().balance,(await getDoc(fund(a,b))).data().balance],fundsBefore);
+ ok('Concurrent group create idempotent; stock and cash unchanged');
+ await reject(()=>getDoc(groupRef(c,groupId)),'Outsider cannot read group');
+ await reject(()=>setDoc(groupRef(a,'direct'),{name:'Direct',createdBy:a.uid,createdAt:stamp()}),'Direct group write denied');
+ await reject(()=>createGroup(a,'invalid','Test',{extra:1}),'Unknown group field rejected');
+ await reject(()=>runTransaction(a.fs,async t=>{
+   const m=await t.get(mark(a));await t.get(groupRef(a,groupId));
+   t.update(mark(a),{version:m.data().version+1,actor:a.uid,at:stamp()});
+   t.update(groupRef(a,groupId),{name:'Renamed'});
+ }),'Existing group cannot be overwritten');
  // Preorder rules: saving demand does not reserve; conversion atomic with source and order.
  const pre=(x,id)=>ref(x,'preorders',id);
  const pLine={productId:'p',productName:'Cá thu',quantityMilli:750,unit:'kg',note:'Cắt khúc'};

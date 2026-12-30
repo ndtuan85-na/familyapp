@@ -40,6 +40,18 @@ service cloud.firestore {
    allow create: if isMember(hid) && advancing(hid) && request.resource.data.version == 1 && request.resource.data.keys().hasOnly(['version','actor','at','conflicts']);
    allow update: if isMember(hid) && advancing(hid) && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['version','actor','at']);
   }
+  // Independent customer-group catalog; no existing permissions are widened.
+  match /households/{hid}/customerGroups/{groupId} {
+   allow read: if isMember(hid);
+   allow create: if isMember(hid) && advancing(hid)
+     && groupId.matches('^[A-Za-z0-9_-]{1,320}$')
+     && request.resource.data.keys().hasOnly(['name','createdBy','createdAt'])
+     && request.resource.data.name is string
+     && request.resource.data.name.size() > 0 && request.resource.data.name.size() <= 60
+     && request.resource.data.createdBy == request.auth.uid
+     && request.resource.data.createdAt == request.time;
+   allow update, delete: if false;
+  }
   match /households/{hid}/{collection}/{docId} {
    allow read: if isMember(hid) && collection in ['products','customers','suppliers','stock','balances','documents','orders','notifications','deliverySchedules','entries','cashFunds','cashJournal','priceHistory','growthTargets','preorders'];
    allow create, update: if collection in ['products','customers','suppliers','documents','orders','deliverySchedules','balances'] && isMember(hid) && advancing(hid)

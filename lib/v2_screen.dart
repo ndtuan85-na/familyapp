@@ -8,6 +8,7 @@ import 'expense_management_screen.dart';
 import 'customer_search.dart';
 import 'preorder_logic.dart';
 import 'customer_group_picker.dart';
+import 'customer_group_catalog.dart';
 import 'suggestion_history.dart';
 import 'price_backup_screen.dart';
 import 'dart:async';
@@ -456,6 +457,7 @@ class _BookkeepingState extends State<BookkeepingScreen> {
               decoration: const InputDecoration(
                   helperText:'Ngăn cách bằng dấu /'))),
           FieldCaption(label:'Nhóm khách hàng',child:TextField(controller:groupController,maxLength:60,decoration:const InputDecoration(hintText:'Khu A, Khu B, Khu xạ trị…'))),
+          CustomerGroupOptions(existing:const [],builder:(ctx,groups,failed)=>Wrap(spacing:4,children:[for(final g in groups) ActionChip(label:Text(g),onPressed:()=>groupController.text=g),TextButton.icon(onPressed:()async{final n=await showAddCustomerGroup(ctx,groups);if(n!=null&&ctx.mounted)groupController.text=n;},icon:const Icon(Icons.add),label:const Text('Thêm nhóm mới'))])),
         ])),
         actions: [
           TextButton(
@@ -1156,7 +1158,7 @@ class _OrderCustomerPickerState extends State<_OrderCustomerPicker> {
                     suffixIcon: query.isEmpty?null:IconButton(tooltip:'Xóa tìm kiếm',icon:const Icon(Icons.clear),onPressed:(){controller.clear();setState(()=>query='');}),
                     hintText: 'Tên, tên không dấu hoặc SĐT')),
             const SizedBox(height: 8),
-            DropdownButtonFormField<String>(value:group,isExpanded:true,decoration:const InputDecoration(labelText:'Nhóm khách'),items:[const DropdownMenuItem(value:'',child:Text('Tất cả nhóm')),for(final g in customerGroups(widget.customers.map((d)=>d.data)))DropdownMenuItem(value:g,child:Text(g))],onChanged:(v)=>setState(()=>group=v??'')),
+            CustomerGroupOptions(existing:[...customerGroups(widget.customers.map((d)=>d.data)),if(group.isNotEmpty)group],builder:(ctx,groups,failed)=>DropdownButtonFormField<String>(value:group,isExpanded:true,decoration:const InputDecoration(labelText:'Nhóm khách'),items:[const DropdownMenuItem(value:'',child:Text('Tất cả nhóm')),for(final g in groups)DropdownMenuItem(value:g,child:Text(g))],onChanged:(v)=>setState(()=>group=v??''))),
             Align(alignment:Alignment.centerLeft,child:Text(query.trim().isEmpty?'Gợi ý: khách thường mua, gần đây':'Kết quả: ${matches.length}',style:Theme.of(context).textTheme.bodySmall)),
             Expanded(
               child: ListView.builder(itemCount:matches.length+1,itemBuilder:(context,index){

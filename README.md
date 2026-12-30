@@ -1,3 +1,7 @@
+# Cập nhật 9.9.9 Build 999 — Danh mục nhóm khách hàng
+
+[Xem hướng dẫn](HUONG_DAN_DANH_MUC_NHOM_KHACH.md). Publish Firestore Rules mới một lần để thêm quyền danh mục nhóm, giữ Spark miễn phí.
+
 # Cập nhật 9.9.9 Build 999 — Tìm và thêm hải sản đặt trước
 
 Xem [hướng dẫn cập nhật](HUONG_DAN_TIM_HAI_SAN_DAT_TRUOC.md). Không thay đổi nghiệp vụ và Firebase Rules.

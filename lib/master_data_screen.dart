@@ -7,6 +7,7 @@ import 'balance_screen.dart';
 import 'customer_search.dart';
 import 'preorder_logic.dart';
 import 'customer_group_picker.dart';
+import 'customer_group_catalog.dart';
 import 'phone_contacts_screen.dart';
 
 import 'cloud_sync.dart';
@@ -272,6 +273,9 @@ class _MasterDataScreenState extends State<MasterDataScreen> {
                       tab == 0 ? 'Tìm hải sản' : 'Tìm theo tên hoặc điện thoại',
                   border: const OutlineInputBorder()),
             )),
+        if(tab==1)Padding(padding:const EdgeInsets.symmetric(horizontal:12),child:OutlinedButton.icon(
+          onPressed:busy?null:()=>Navigator.push(context,MaterialPageRoute(builder:(_)=>CustomerGroupCatalogScreen(known:knownGroups))),
+          icon:const Icon(Icons.groups_outlined),label:const Text('Quản lý / thêm nhóm khách hàng'))),
         if(tab!=0&&MediaQuery.viewInsetsOf(context).bottom==0) Padding(padding:const EdgeInsets.symmetric(horizontal:12),child:Wrap(spacing:8,runSpacing:4,children:[
           ChoiceChip(label:const Text('Tên A–Z'),selected:!debtFirst,onSelected:(_)=>setState(()=>debtFirst=false)),
           ChoiceChip(label:const Text('Nợ cao trước'),selected:debtFirst,onSelected:(_)=>setState(()=>debtFirst=true)),
@@ -311,7 +315,7 @@ class _MasterDataScreenState extends State<MasterDataScreen> {
               return tab==0?CustomerSearch.matches('${row['name']??''}','',query,extra:'${row['category']??''}')
                 :CustomerSearch.matches('${row['name']??''}','${row['phone']??''}',query,extra:tab==1?customerGroup(row):'');
             }).toList()..sort((a,b)=>CustomerSearch.fold('${a.data()['name']??''}').compareTo(CustomerSearch.fold('${b.data()['name']??''}')));
-            Widget grouped(Widget child)=>tab!=1?child:Column(children:[Padding(padding:const EdgeInsets.symmetric(horizontal:12),child:DropdownButtonFormField<String>(value:groupFilter,isExpanded:true,decoration:const InputDecoration(labelText:'Nhóm khách'),items:[const DropdownMenuItem(value:'',child:Text('Tất cả nhóm')),for(final g in knownGroups)DropdownMenuItem(value:g,child:Text(g))],onChanged:(v)=>setState(()=>groupFilter=v??''))),Expanded(child:child)]);
+            Widget grouped(Widget child)=>tab!=1?child:Column(children:[Padding(padding:const EdgeInsets.symmetric(horizontal:12),child:CustomerGroupOptions(existing:knownGroups,builder:(ctx,groups,failed)=>DropdownButtonFormField<String>(value:groupFilter,isExpanded:true,decoration:const InputDecoration(labelText:'Nhóm khách'),items:[const DropdownMenuItem(value:'',child:Text('Tất cả nhóm')),for(final g in groups)DropdownMenuItem(value:g,child:Text(g))],onChanged:(v)=>setState(()=>groupFilter=v??'')))),Expanded(child:child)]);
             if(docs.isEmpty)return grouped(Center(child:Text(query.isNotEmpty||groupFilter.isNotEmpty?'Không tìm thấy kết quả.':tab==0?'Chưa có hải sản. Bấm “Nạp danh mục”.':'Chưa có đối tác. Bấm nút thêm để tạo.')));
             Widget list(Map<String,int>? balances,bool cached){
               final sorted=[...docs];
@@ -386,7 +390,10 @@ class _PartyFormState extends State<_PartyForm>{
       FieldCaption(label: 'Các số điện thoại', child: TextFormField(initialValue:values['phone'],keyboardType:TextInputType.text,maxLength:240,decoration:const InputDecoration(helperText:'Ngăn cách bằng dấu /'),onChanged:(v)=>values['phone']=v)),
       FieldCaption(label: 'Địa chỉ (không bắt buộc)', child: TextFormField(initialValue:values['address'],textCapitalization:TextCapitalization.sentences,maxLength:300,decoration:const InputDecoration(),onChanged:(v)=>values['address']=v)),
       if(widget.customer) FieldCaption(label:'Nhóm khách hàng',child:TextFormField(controller:groupController,maxLength:60,onChanged:(v)=>values['group']=v,decoration:const InputDecoration(hintText:'Khu A, Khu B, Khu xạ trị, Ngoại viện…'))),
-      if(widget.customer) Wrap(spacing:4,children:[for(final g in widget.groups)ActionChip(label:Text(g),onPressed:()=>setState((){groupController.text=g;values['group']=g;}))]),
+      if(widget.customer) CustomerGroupOptions(existing:widget.groups,builder:(ctx,groups,failed)=>Column(children:[
+        Wrap(spacing:4,children:[for(final g in groups)ActionChip(label:Text(g),onPressed:()=>setState((){groupController.text=g;values['group']=g;}))]),
+        TextButton.icon(onPressed:()async{final n=await showAddCustomerGroup(context,groups);if(n!=null&&mounted)setState((){groupController.text=n;values['group']=n;});},icon:const Icon(Icons.add),label:const Text('Thêm nhóm mới')),
+      ])),
       if(widget.initial['work']?.isNotEmpty==true)FieldCaption(label: 'Nơi làm việc (đã lưu trước đây)', child: TextFormField(initialValue:values['work'],decoration:const InputDecoration(),onChanged:(v)=>values['work']=v)),
     ]))),
     actions:[TextButton(onPressed:()=>Navigator.pop(context),child:const Text('Hủy')),FilledButton(onPressed:(){

@@ -1950,6 +1950,7 @@ class FamilyApi {
       'priceHistory',
       'growthTargets',
       'preorders',
+      'customerGroups',
       'entries'
     ]) {
       final s =

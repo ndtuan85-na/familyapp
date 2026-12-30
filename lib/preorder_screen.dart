@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:intl/intl.dart';
 import 'preorder_api.dart';
+import 'customer_group_catalog.dart';
 import 'preorder_product_editor.dart';
 import 'product_catalog_identity.dart';
 import 'preorder_logic.dart';
@@ -378,16 +379,16 @@ class _PreorderScreenState extends State<PreorderScreen> {
           ],
         ),
         const SizedBox(height: 12),
-        DropdownButtonFormField<String>(
-          value: groups.contains(group) ? group : '',
+        CustomerGroupOptions(existing:groups,builder:(ctx,allGroups,failed)=>DropdownButtonFormField<String>(
+          value: allGroups.contains(group) ? group : '',
           isExpanded: true,
           decoration: const InputDecoration(labelText: 'Nhóm khách hàng'),
           items: [
             const DropdownMenuItem(value: '', child: Text('Tất cả nhóm')),
-            for (final g in groups) DropdownMenuItem(value: g, child: Text(g)),
+            for (final g in allGroups) DropdownMenuItem(value: g, child: Text(g)),
           ],
           onChanged: (v) => setState(() => group = v ?? ''),
-        ),
+        )),
         const SizedBox(height: 8),
         TextField(
           onChanged: (v) => setState(() => query = v),
@@ -656,27 +657,25 @@ class _PreorderEditorState extends State<_PreorderEditor> {
               ),
             ],
             const SizedBox(height:8),
-              DropdownButtonFormField<String>(
+              CustomerGroupOptions(existing:groups,builder:(ctx,allGroups,failed)=>Column(children:[DropdownButtonFormField<String>(
                 key:ValueKey('group:$customer:$group'),
                 value: group,
                 isExpanded: true,
                 decoration: const InputDecoration(labelText: 'Nhóm khách'),
                 items: [
-                  for (final g in groups)
+                  for (final g in allGroups)
                     DropdownMenuItem(value: g, child: Text(g)),
                 ],
                 onChanged: (v) => setState(() {if(customer.isNotEmpty)groupBefore??=customerGroup(widget.customers[customer]);group=v??group;}),
               ),
               TextButton(
                 onPressed: () async {
-                  final n = await showDialog<String>(
-                    context: context,
-                    builder: (_) => const _NewGroupDialog(),
-                  );
+                  final n = await showAddCustomerGroup(context,allGroups);
                   if (n != null && mounted) setState(() {if(customer.isNotEmpty)groupBefore??=customerGroup(widget.customers[customer]);group=n;});
                 },
-                child: const Text('+ Nhóm mới'),
+                child: const Text('+ Thêm nhóm mới'),
               ),
+              ])),
             if(customer.isNotEmpty) const Text('Đổi nhóm sẽ cập nhật danh mục khách và các đơn chưa giao.',style:TextStyle(fontSize:12)),
             const SizedBox(height: 12),
             for (var i = 0; i < lines.length; i++)
@@ -749,39 +748,6 @@ class _PreorderEditorState extends State<_PreorderEditor> {
       ),
     );
   }
-}
-
-class _NewGroupDialog extends StatefulWidget {
-  const _NewGroupDialog();
-  @override
-  State<_NewGroupDialog> createState() => _NewGroupDialogState();
-}
-
-class _NewGroupDialogState extends State<_NewGroupDialog> {
-  final c = TextEditingController();
-  @override
-  void dispose() {
-    c.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) => AlertDialog(
-    title: const Text('Nhóm mới'),
-    content: TextField(controller: c, maxLength: 60, autofocus: true),
-    actions: [
-      TextButton(
-        onPressed: () => Navigator.pop(context),
-        child: const Text('Hủy'),
-      ),
-      FilledButton(
-        onPressed: () {
-          if (c.text.trim().isNotEmpty) Navigator.pop(context, c.text.trim());
-        },
-        child: const Text('Thêm'),
-      ),
-    ],
-  );
 }
 
 class _ConvertDialog extends StatefulWidget {

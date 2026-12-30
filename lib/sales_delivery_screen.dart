@@ -12,6 +12,7 @@ import 'cloud_sync.dart';
 import 'customer_search.dart';
 import 'preorder_logic.dart';
 import 'customer_group_picker.dart';
+import 'customer_group_catalog.dart';
 import 'models.dart';
 import 'pending_sync_screen.dart';
 import 'sales_export.dart';
@@ -283,7 +284,7 @@ class _SalesDeliveryScreenState extends State<SalesDeliveryScreen> {
                 const SizedBox(height: 10),
                 TextField(onChanged:(v)=>setState((){query=v;selected.clear();}), decoration: const InputDecoration(prefixIcon: Icon(Icons.search), hintText:'Tên, số điện thoại, mặt hàng')),
                 const SizedBox(height:8),
-                FieldCaption(label:'Lọc theo nhóm / khu giao hàng',child:DropdownButtonFormField<String>(key:ValueKey(activeGroup),value:activeGroup,isExpanded:true,items:[const DropdownMenuItem(value:'',child:Text('Tất cả nhóm')),for(final g in availableGroups)DropdownMenuItem(value:g,child:Text(g))],onChanged:(v)=>setState((){group=v??'';selected.clear();packed.clear();}))),
+                FieldCaption(label:'Lọc theo nhóm / khu giao hàng',child:CustomerGroupOptions(existing:availableGroups,builder:(ctx,allGroups,failed)=>DropdownButtonFormField<String>(key:ValueKey(activeGroup),value:activeGroup,isExpanded:true,items:[const DropdownMenuItem(value:'',child:Text('Tất cả nhóm')),for(final g in allGroups)DropdownMenuItem(value:g,child:Text(g))],onChanged:(v)=>setState((){group=v??'';selected.clear();packed.clear();})))),
                 FieldCaption(label: 'Sắp xếp', child: DropdownButtonFormField<SaleSort>(value:sort,isExpanded:true,decoration:const InputDecoration(prefixIcon:Icon(Icons.sort)),items:const [
                   DropdownMenuItem(value:SaleSort.priority,child:Text('Ưu tiên giao hàng')),
                   DropdownMenuItem(value:SaleSort.newest,child:Text('Đơn mới nhất')),
