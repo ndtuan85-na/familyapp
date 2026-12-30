@@ -1,3 +1,7 @@
+# Cập nhật 9.9.9 Build 999 — Tìm và thêm hải sản đặt trước
+
+Xem [hướng dẫn cập nhật](HUONG_DAN_TIM_HAI_SAN_DAT_TRUOC.md). Không thay đổi nghiệp vụ và Firebase Rules.
+
 # Cập nhật 9.9.9 Build 999 — Nhóm khách và giao hàng
 
 [Xem hướng dẫn cập nhật một lần, sử dụng và kiểm thử](HUONG_DAN_NHOM_KHACH_GIAO_HANG_999.md). Giữ nguyên Firebase Spark và Rules của bản SPARK_PREORDERS.

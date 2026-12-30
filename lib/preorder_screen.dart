@@ -5,6 +5,8 @@ import 'package:flutter/services.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:intl/intl.dart';
 import 'preorder_api.dart';
+import 'preorder_product_editor.dart';
+import 'product_catalog_identity.dart';
 import 'preorder_logic.dart';
 import 'v2_api.dart';
 import 'cloud_sync.dart';
@@ -84,7 +86,11 @@ class _PreorderScreenState extends State<PreorderScreen> {
       MaterialPageRoute(
         builder: (_) => _PreorderEditor(
           customers: customers,
-          products: products,
+          products: Map<String,Map<String,dynamic>>.of(products),
+          createProduct: (id,name,category,unit) async {
+            if(!valid)throw StateError('Phiên đã thay đổi. Mở lại phiếu đặt trước.');
+            return FamilyApi.createProductForPurchase(expectedHousehold:h,expectedActor:a,id:id,name:name,category:category,unit:unit);
+          },
           initial: row,
           onSave: (data) async {
             if (!valid) throw StateError('Phiên đã thay đổi.');
@@ -531,10 +537,12 @@ class _PreorderEditor extends StatefulWidget {
   const _PreorderEditor({
     required this.customers,
     required this.products,
+    required this.createProduct,
     this.initial,
     required this.onSave,
   });
   final Future<void> Function(Map<String, dynamic>) onSave;
+  final Future<QuickProductResult> Function(String id,String name,String category,String unit) createProduct;
   final Rows customers, products;
   final Map<String, dynamic>? initial;
   @override
@@ -562,12 +570,14 @@ class _PreorderEditorState extends State<_PreorderEditor> {
     super.dispose();
   }
 
-  Future<void> pickProduct() async {
-    final result = await showDialog<Map<String, dynamic>>(
-      context: context,
-      builder: (_) => _ProductDialog(products: widget.products),
-    );
-    if (result != null && mounted) setState(() => lines.add(result));
+  Future<void> pickProduct([int? index]) async {
+    final result=await Navigator.push<Map<String,dynamic>>(context,MaterialPageRoute(
+      builder:(_)=>PreorderProductEditor(products:widget.products,createProduct:widget.createProduct,
+        initial:index==null?null:lines[index]),
+    ));
+    if(result!=null&&mounted)setState(() {
+      if(index==null){lines.add(result);}else{lines[index]=result;}
+    });
   }
 
   @override
@@ -673,16 +683,7 @@ class _PreorderEditorState extends State<_PreorderEditor> {
               Card(
                 child: ListTile(
                   title: Text(_describe(lines[i])),
-                  onTap: () async {
-                    final l = await showDialog<Map<String, dynamic>>(
-                      context: context,
-                      builder: (_) => _ProductDialog(
-                        products: widget.products,
-                        initial: lines[i],
-                      ),
-                    );
-                    if (l != null && mounted) setState(() => lines[i] = l);
-                  },
+                  onTap: () => pickProduct(i),
                   trailing: IconButton(
                     icon: const Icon(Icons.delete_outline),
                     onPressed: () => setState(() => lines.removeAt(i)),
@@ -690,7 +691,7 @@ class _PreorderEditorState extends State<_PreorderEditor> {
                 ),
               ),
             OutlinedButton.icon(
-              onPressed: lines.length >= 100 ? null : pickProduct,
+              onPressed: lines.length >= 100 ? null : () => pickProduct(),
               icon: const Icon(Icons.add),
               label: const Text('Thêm hải sản'),
             ),
@@ -781,125 +782,6 @@ class _NewGroupDialogState extends State<_NewGroupDialog> {
       ),
     ],
   );
-}
-
-class _ProductDialog extends StatefulWidget {
-  const _ProductDialog({required this.products, this.initial});
-  final Rows products;
-  final Map<String, dynamic>? initial;
-  @override
-  State<_ProductDialog> createState() => _ProductDialogState();
-}
-
-class _ProductDialogState extends State<_ProductDialog> {
-  late String id = '${widget.initial?['productId'] ?? ''}', query = '';
-  late final qty = TextEditingController(
-        text: pendingQuantity(
-          preorderInt(widget.initial?['quantityMilli'] ?? 1000),
-        ),
-      ),
-      note = TextEditingController(text: '${widget.initial?['note'] ?? ''}');
-  String? error;
-  @override
-  void dispose() {
-    qty.dispose();
-    note.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final products =
-        widget.products.entries
-            .where(
-              (e) =>
-                  e.key == id ||
-                  CustomerSearch.matches('${e.value['name']}', '', query),
-            )
-            .toList()
-          ..sort(
-            (a, b) => '${a.value['name']}'.compareTo('${b.value['name']}'),
-          );
-    return AlertDialog(
-      title: const Text('Hải sản đặt trước'),
-      content: SingleChildScrollView(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            TextField(
-              onChanged: (v) => setState(() => query = v),
-              decoration: const InputDecoration(
-                hintText: 'Tìm hải sản',
-                prefixIcon: Icon(Icons.search),
-              ),
-            ),
-            DropdownButtonFormField<String>(
-              value: widget.products.containsKey(id) ? id : null,
-              isExpanded: true,
-              decoration: const InputDecoration(labelText: 'Mặt hàng'),
-              items: [
-                for (final e in products)
-                  DropdownMenuItem(
-                    value: e.key,
-                    child: Text(
-                      '${e.value['name']}',
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                  ),
-              ],
-              onChanged: (v) => setState(() => id = v ?? ''),
-            ),
-            TextField(
-              controller: qty,
-              keyboardType: const TextInputType.numberWithOptions(
-                decimal: true,
-              ),
-              decoration: InputDecoration(
-                labelText:
-                    'Số lượng (${widget.products[id]?['baseUnit'] ?? ''})',
-                errorText: error,
-              ),
-            ),
-            TextField(
-              controller: note,
-              maxLength: 300,
-              maxLines: 2,
-              decoration: const InputDecoration(
-                labelText: 'Ghi chú riêng',
-                hintText: 'Ví dụ: làm sạch, cắt khúc',
-              ),
-            ),
-          ],
-        ),
-      ),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.pop(context),
-          child: const Text('Hủy'),
-        ),
-        FilledButton(
-          onPressed: () {
-            try {
-              final p = widget.products[id];
-              if (p == null) throw StateError('Chọn mặt hàng');
-              final q = parseOrderQuantity(qty.text, 'Số lượng');
-              if (q <= 0) throw StateError('Số lượng phải lớn hơn 0');
-              Navigator.pop(context, {
-                'productId': id,
-                'productName': p['name'],
-                'unit': p['baseUnit'],
-                'quantityMilli': q,
-                'note': note.text.trim(),
-              });
-            } catch (e) {
-              setState(() => error = '$e');
-            }
-          },
-          child: const Text('Lưu'),
-        ),
-      ],
-    );
-  }
 }
 
 class _ConvertDialog extends StatefulWidget {

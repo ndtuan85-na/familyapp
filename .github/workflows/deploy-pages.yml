@@ -50,6 +50,7 @@ jobs:
           python3 tool/navigation_contract_test.py
           python3 tool/money_format_contract_test.py
           python3 tool/quick_supplier_contract_test.py
+          python3 tool/preorder_picker_contract_test.py
           python3 tool/price_internal_use_contract_test.py
           node --test tool/pwa_update_test.cjs tool/contact_picker_test.cjs
 
