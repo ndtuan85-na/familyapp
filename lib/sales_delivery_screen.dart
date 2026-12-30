@@ -141,19 +141,19 @@ class _SalesDeliveryScreenState extends State<SalesDeliveryScreen> {
   Future<({int paid,String method,String fund})?> _deliveryPayment(SaleRow row) async {
     final due = row.unpaidAtOrder < 0 ? 0 : row.unpaidAtOrder;
     final controller = MoneyController(text: '0');
-    var method = 'cash', fund = 'self';
+    var method = 'bank', fund = 'self';
     final result = await showDialog<({int paid,String method,String fund})>(context:context,builder:(ctx)=>StatefulBuilder(builder:(ctx,refresh){
       final paid = int.tryParse(controller.text.replaceAll('.','')) ?? 0;
       return AlertDialog(title:const Text('Giao hàng & thu tiền'),content:SingleChildScrollView(child:Column(mainAxisSize:MainAxisSize.min,crossAxisAlignment:CrossAxisAlignment.stretch,children:[
         Text(row.name),Text('Còn phải thu: ${_vnd(due)}'),const SizedBox(height:12),
         const Text('Số tiền thực nhận'),TextField(controller:controller,keyboardType:TextInputType.number,inputFormatters:const [MoneyInput()],onChanged:(_)=>refresh((){})),
         Wrap(spacing:8,children:[TextButton(onPressed:()=>refresh(()=>controller.text='0'),child:const Text('Chưa thu')),TextButton(onPressed:()=>refresh(()=>controller.text=moneyText(due)),child:const Text('Thu đủ'))]),
-        if(paid>0)...[const Text('Hình thức'),DropdownButton<String>(isExpanded:true,value:method,items:const [DropdownMenuItem(value:'cash',child:Text('Tiền mặt')),DropdownMenuItem(value:'bank',child:Text('Chuyển khoản'))],onChanged:(v)=>refresh((){method=v!;fund='self';})),
+        if(paid>0)...[const Text('Hình thức'),DropdownButton<String>(isExpanded:true,value:method,items:const [DropdownMenuItem(value:'bank',child:Text('Chuyển khoản')),DropdownMenuItem(value:'cash',child:Text('Tiền mặt'))],onChanged:(v)=>refresh((){method=v!;fund='self';})),
         if(method=='bank') DropdownButton<String>(isExpanded:true,value:fund,items:[DropdownMenuItem(value:'self',child:Text('Tài khoản ${sync.personName(owner)}')),DropdownMenuItem(value:'other',child:Text('Tài khoản ${sync.partnerName}'))],onChanged:(v)=>refresh(()=>fund=v!)),
         Text('Người thu: ${sync.personName(owner)}'),
         Text('Tiền vào quỹ: ${fund=='other'?sync.partnerName:sync.personName(owner)}'),],
         Text('Còn nợ: ${_vnd(due-paid)}'),if(paid>due)const Text('Không được thu vượt số còn nợ.')
-      ])),actions:[TextButton(onPressed:()=>Navigator.pop(ctx),child:const Text('Hủy')),FilledButton(onPressed:paid>due?null:()=>Navigator.pop(ctx,(paid:paid,method:method,fund:fund)),child:const Text('Xác nhận'))]);
+      ])),actions:[TextButton(onPressed:()=>Navigator.pop(ctx),child:const Text('Hủy')),FilledButton(onPressed:paid>due?null:()=>Navigator.pop(ctx,(paid:paid,method:paid>0?method:'cash',fund:paid>0?fund:'self')),child:const Text('Xác nhận'))]);
     }));
     controller.dispose();return result;
   }

@@ -265,7 +265,7 @@ class _SettlementScreenState extends State<SettlementScreen>{
   final id=const Uuid().v4();
   late final String? owner,household;
   late final Stream<DocumentSnapshot<Map<String,dynamic>>> balance;
-  String method='Tiền mặt';bool busy=false;
+  String method='Chuyển khoản';bool busy=false;
   @override void initState(){
     super.initState();owner=CloudSync.instance.currentUser?.uid;household=CloudSync.instance.householdId;
     balance=FamilyApi.collection('balances').doc('${widget.kind=='collect'?'customer':'supplier'}_${widget.partyId}').snapshots(includeMetadataChanges:true);
@@ -328,7 +328,7 @@ class _SettlementScreenState extends State<SettlementScreen>{
         Align(alignment:Alignment.centerRight,child:TextButton(onPressed:busy||due<=0?null:()=>setState(()=>amount.setAmount(due)),child:const Text('Thanh toán hết nợ'))),
         if(valid)_line('Còn nợ dự kiến',due-n!,bold:true),
         FieldCaption(label: 'Hình thức', child: DropdownButtonFormField<String>(value:method,decoration:const InputDecoration(),items:const [
-          DropdownMenuItem(value:'Tiền mặt',child:Text('Tiền mặt')),DropdownMenuItem(value:'Chuyển khoản',child:Text('Chuyển khoản')),DropdownMenuItem(value:'Khác',child:Text('Khác')),
+          DropdownMenuItem(value:'Chuyển khoản',child:Text('Chuyển khoản')),DropdownMenuItem(value:'Tiền mặt',child:Text('Tiền mặt')),DropdownMenuItem(value:'Khác',child:Text('Khác')),
         ],onChanged:busy?null:(v){if(v!=null)setState(()=>method=v);})),
         const SizedBox(height:8),
         Text('Quỹ ${CloudSync.instance.personName(owner)} · ${collect?'Người thu':'Người chi'}: ${CloudSync.instance.personName(owner)}'),

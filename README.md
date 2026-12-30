@@ -1,3 +1,7 @@
+# Cập nhật 9.9.9 Build 999 — Mặc định chuyển khoản
+
+Mở thu tiền khách, trả tiền NCC và xác nhận giao có thu tiền: Chuyển khoản là lựa chọn đầu tiên, mặc định. Tiền mặt vẫn chọn được; không thay đổi chứng từ cũ, kiểm soát hoặc Rules của bản danh mục nhóm. Khi xác nhận giao không thu tiền, dữ liệu vẫn giữ quy ước cũ.
+
 # Cập nhật 9.9.9 Build 999 — Danh mục nhóm khách hàng
 
 [Xem hướng dẫn](HUONG_DAN_DANH_MUC_NHOM_KHACH.md). Publish Firestore Rules mới một lần để thêm quyền danh mục nhóm, giữ Spark miễn phí.
