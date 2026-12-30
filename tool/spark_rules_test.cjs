@@ -85,6 +85,34 @@ async function main(){
  assert.equal((await getDoc(ref(b,'growthTargets','2026-12'))).data().orders,10);ok('Shared monthly goals');
  await reject(()=>setDoc(ref(b,'growthTargets','2026-12'),{revenue:-1,profit:0,orders:0,actor:b.uid,at:stamp()}),'Negative target denied');
  await reject(()=>setDoc(ref(c,'growthTargets','2026-12'),{revenue:100,profit:0,orders:0,actor:c.uid,at:stamp()}),'Outsider cannot write goals');
+ // Preorder rules: saving demand does not reserve; conversion atomic with source and order.
+ const pre=(x,id)=>ref(x,'preorders',id);
+ const pLine={productId:'p',productName:'Cá thu',quantityMilli:750,unit:'kg',note:'Cắt khúc'};
+ const makePre=(x,id)=>runTransaction(x.fs,async t=>{
+  const m=await t.get(mark(x));
+  t.update(mark(x),{version:m.data().version+1,actor:x.uid,at:stamp()});
+  t.set(pre(x,id),{status:'open',revision:1,lines:[pLine],createdBy:x.uid,createdAt:stamp(),updatedBy:x.uid,updatedAt:stamp(),convertedIds:[],counterpartyName:id});
+ });
+ await makePre(a,'preA');await makePre(b,'preB');
+ assert.equal((await getDoc(ref(a,'stock','p'))).data().reservedMilli,4000);ok('Preorders do not reserve stock');
+ await reject(()=>getDoc(pre(c,'preA')),'Outsider cannot read preorders');
+ await reject(()=>setDoc(pre(a,'preA'),{status:'cancelled'},{merge:true}),'Direct preorder mutation denied');
+ const convert=(x,id)=>runTransaction(x.fs,async t=>{
+  const m=await t.get(mark(x)),p=await t.get(pre(x,id)),s=await t.get(ref(x,'stock','p')),saleId='sale_'+id;
+  const sale=await t.get(ref(x,'orders',saleId));
+  if(sale.exists())return saleId;
+  if(s.data().qtyMilli-s.data().reservedMilli<750)throw Error('stock shortage '+id);
+  t.update(mark(x),{version:m.data().version+1,actor:x.uid,at:stamp()});
+  t.update(ref(x,'stock','p'),{holds:{...s.data().holds,[saleId]:750},reservedMilli:s.data().reservedMilli+750});
+  t.set(ref(x,'orders',saleId),{kind:'sale',status:'pending',preorderId:id,preorderRevision:1,createdBy:x.uid,createdAt:stamp(),lines:[pLine]});
+  t.update(pre(x,id),{status:'converted',revision:2,lines:[],convertedIds:[saleId],updatedAt:stamp(),updatedBy:x.uid});
+  return saleId;
+ });
+ const conv=await Promise.allSettled([convert(a,'preA'),convert(b,'preB')]);
+ assert.equal(conv.filter(r=>r.status==='fulfilled').length,1);
+ const winner=conv[0].status==='fulfilled'?[a,'preA']:[b,'preB'];
+ assert.equal(await convert(...winner),'sale_'+winner[1]);
+ assert.equal((await getDoc(ref(a,'stock','p'))).data().reservedMilli,4750);ok('Concurrent conversions reserve once; retry idempotent');
  console.log('ALL',passed,'Spark emulator checks passed.');
  }finally{await Promise.all(clients.map(x=>deleteApp(x.app)))}
 }

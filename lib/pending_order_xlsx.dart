@@ -3,6 +3,7 @@
 import 'dart:convert';
 import 'dart:typed_data';
 import 'pending_order_summary.dart';
+import 'preorder_logic.dart';
 
 String _xml(String value) {
   final clean = String.fromCharCodes(value.runes.where((c) =>
@@ -122,4 +123,13 @@ Uint8List _storedZip(Map<String, String> files) {
   out.add(central.takeBytes());
   header(out,[0x06054b50,0,0,files.length,files.length,length,offset,0],[4,2,2,2,2,4,4,2]);
   return out.takeBytes();
+}
+
+Uint8List supplierDemandXlsx(List<SupplierDemand> rows,{required bool shortageOnly}) {
+  String cell(String col,int row,String value,int style)=>'<c r="$col$row" s="$style" t="inlineStr"><is><t xml:space="preserve">${_xml(value)}</t></is></c>';
+  final sheet=StringBuffer('<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><cols><col min="1" max="1" width="35" customWidth="1"/><col min="2" max="2" width="20" customWidth="1"/><col min="3" max="3" width="70" customWidth="1"/></cols><sheetData>');
+  sheet.write('<row r="1">${cell('A',1,'Hải sản',1)}${cell('B',1,shortageOnly?'Cần nhập thêm':'Tổng cần',1)}${cell('C',1,'Ghi chú nhu cầu tổng',1)}</row>');
+  for(var i=0;i<rows.length;i++){final x=rows[i],r=i+2;sheet.write('<row r="$r" ht="38" customHeight="1">${cell('A',r,x.name,2)}${cell('B',r,'${pendingQuantity(shortageOnly?x.shortage:x.requested)} ${x.unit}',2)}${cell('C',r,x.noteText,2)}</row>');}
+  sheet.write('</sheetData></worksheet>');
+  return _workbook(sheet.toString(),'Gom hàng');
 }

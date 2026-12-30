@@ -10,6 +10,7 @@ import 'package:intl/intl.dart';
 
 import 'cloud_sync.dart';
 import 'customer_search.dart';
+import 'preorder_logic.dart';
 import 'models.dart';
 import 'pending_sync_screen.dart';
 import 'sales_export.dart';
@@ -43,7 +44,7 @@ class _SalesDeliveryScreenState extends State<SalesDeliveryScreen> {
   SaleDateBasis basis = SaleDateBasis.scheduled;
   SaleSort sort=SaleSort.priority;
   DateTimeRange? range;
-  String query = '';
+  String query = '', group='';
   bool packing = false, detail = false;
   final Map<String, String> packed = {};
   final busy = <String>{}, selected = <String>{};
@@ -239,7 +240,7 @@ class _SalesDeliveryScreenState extends State<SalesDeliveryScreen> {
             final row=doc.data();
             return SaleRow(doc.id,row,contacts['${row['counterpartyId']}'] ?? const <String,dynamic>{},_timestamp);
           }).toList();
-          final byRange = all.where((row) => row.inRange(basis,range?.start,range?.end)
+          final byRange = all.where((row) => (group.isEmpty||customerGroup(row.customer.isEmpty?row.data:row.customer)==group) && row.inRange(basis,range?.start,range?.end)
             && (CustomerSearch.matches(row.name,row.phone,query) || (query.trim().isNotEmpty && CustomerSearch.matches(row.items,'',query)))).toList();
           final rows = byRange.where((row)=>row.matches(filter,now)).toList()
             ..sort((a,b)=>compareSaleRows(a,b,now,sort));
@@ -262,6 +263,7 @@ class _SalesDeliveryScreenState extends State<SalesDeliveryScreen> {
                 const SizedBox(height: 10),
                 TextField(onChanged:(v)=>setState((){query=v;selected.clear();}), decoration: const InputDecoration(prefixIcon: Icon(Icons.search), hintText:'Tên, số điện thoại, mặt hàng')),
                 const SizedBox(height:8),
+                FieldCaption(label:'Nhóm khách',child:DropdownButtonFormField<String>(value:customerGroups(contacts.values).contains(group)?group:'',isExpanded:true,items:[const DropdownMenuItem(value:'',child:Text('Tất cả nhóm')),for(final g in customerGroups(contacts.values))DropdownMenuItem(value:g,child:Text(g))],onChanged:(v)=>setState((){group=v??'';selected.clear();}))),
                 FieldCaption(label: 'Sắp xếp', child: DropdownButtonFormField<SaleSort>(value:sort,isExpanded:true,decoration:const InputDecoration(prefixIcon:Icon(Icons.sort)),items:const [
                   DropdownMenuItem(value:SaleSort.priority,child:Text('Ưu tiên giao hàng')),
                   DropdownMenuItem(value:SaleSort.newest,child:Text('Đơn mới nhất')),
@@ -358,7 +360,7 @@ class _SalesDeliveryScreenState extends State<SalesDeliveryScreen> {
         key:ValueKey(entry.key),
         value:packed[entry.key]=='${entry.value.milli}:${(entry.value.orders.toList()..sort()).join(',')}',
         onChanged:(v)=>setState((){if(v==true){packed[entry.key]='${entry.value.milli}:${(entry.value.orders.toList()..sort()).join(',')}';}else{packed.remove(entry.key);}}),
-        title:Text('${pendingQuantity(entry.value.milli)} ${entry.value.unit} ${entry.value.name}'),
+        title:Text(entry.value.description),
         subtitle:Text('${entry.value.orders.length} đơn'),
       )];
   }
@@ -381,7 +383,7 @@ class _SalesDeliveryScreenState extends State<SalesDeliveryScreen> {
             Padding(padding:const EdgeInsets.symmetric(vertical:4),child:StatusPill(row.statusLabel(now),tone,overdue?Icons.warning_amber_rounded:row.delivered?Icons.check_circle_outline:row.cancelled?Icons.cancel_outlined:Icons.schedule)),
             if(overdue)Text('Trễ $delay',style:TextStyle(color:statusColor,fontWeight:FontWeight.w700)),
             Text(row.phone.isEmpty?'Chưa có SĐT':row.phone),
-            if(widget.pendingOnly) for(final line in row.lines) Text('${pendingQuantity((line['quantityMilli'] as num?)?.toInt()??0)} ${line['unit']??''} ${line['productName']??line['productId']??'Mặt hàng'}'),
+            if(widget.pendingOnly) for(final line in row.lines) ...[Text('${pendingQuantity((line['quantityMilli'] as num?)?.toInt()??0)} ${line['unit']??''} ${line['productName']??line['productId']??'Mặt hàng'}'),if('${line['note']??''}'.isNotEmpty)Text('Ghi chú: ${line['note']}')],
             Text('Hẹn: ${row.scheduled==null?'Chưa rõ':_date(row.scheduled)}'),
             if(row.pending&&row.scheduled==null)const StatusPill('Chưa có giờ hẹn',StatusTone.attention,Icons.event_busy),
             if(row.delivered)Text('Đã giao: ${_date(row.confirmed)}'),
@@ -392,6 +394,7 @@ class _SalesDeliveryScreenState extends State<SalesDeliveryScreen> {
           children:[
             Align(alignment:Alignment.centerLeft,child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
               if(row.address.isNotEmpty) Text('Địa chỉ: ${row.address}'),
+              Text('Nhóm: ${customerGroup(row.customer.isEmpty?row.data:row.customer)}'),
               if(row.note.isNotEmpty) Text('Ghi chú: ${row.note}'),
               Text('Người lập: ${_actor(row.creator)} · ${_date(row.created)}'),
               if(row.data['editedBy'] is String) Text('Sửa lần cuối: ${_actor(row.data['editedBy'] as String)} · ${_date(_timestamp(row.data['editedAt']))}'),
@@ -401,7 +404,7 @@ class _SalesDeliveryScreenState extends State<SalesDeliveryScreen> {
               Text('Còn phải thu khi lập: ${_vnd(row.unpaidAtOrder)} (không phải công nợ hiện tại)'),
               const Divider(),
               for(final line in row.lines)
-                Padding(padding:const EdgeInsets.symmetric(vertical:4),child:Text('${line['productName']??line['productId']??'Mặt hàng'} · ${(line['quantityMilli'] is num ? line['quantityMilli'] as num : 0)/1000} ${line['unit']??''} · ${_vnd(line['total'] is num ? (line['total'] as num).toInt() : 0)}')),
+                Padding(padding:const EdgeInsets.symmetric(vertical:4),child:Text('${line['productName']??line['productId']??'Mặt hàng'} · ${(line['quantityMilli'] is num ? line['quantityMilli'] as num : 0)/1000} ${line['unit']??''} · ${_vnd(line['total'] is num ? (line['total'] as num).toInt() : 0)}${'${line['note']??''}'.isEmpty?'':' · Ghi chú: ${line['note']}'}')),
             ])),
             Wrap(spacing:8,runSpacing:8,children:[
               if(row.phone.isNotEmpty) TextButton.icon(onPressed:()async{try { await Clipboard.setData(ClipboardData(text:row.phone));_message('Đã sao chép số điện thoại'); } catch (_) { _message('Không sao chép được số điện thoại.'); }},icon:const Icon(Icons.copy,size:17),label:const Text('Số điện thoại')),

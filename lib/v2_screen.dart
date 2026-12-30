@@ -6,6 +6,7 @@ import 'field_caption.dart';
 import 'ledger_screen.dart';
 import 'expense_management_screen.dart';
 import 'customer_search.dart';
+import 'preorder_logic.dart';
 import 'suggestion_history.dart';
 import 'price_backup_screen.dart';
 import 'dart:async';
@@ -101,7 +102,7 @@ class _BookkeepingState extends State<BookkeepingScreen> {
         l.qty.text=((raw['quantityMilli'] as num)/1000).toStringAsFixed(3);
         l.factor.text=((raw['factorMilli'] as num)/1000).toStringAsFixed(3);
         l.price.text=moneyText(raw['unitPrice']??0);
-        l.wholesale=raw['priceTier']=='wholesale'; l.manualPrice=true;
+        l.note.text='${raw['note']??''}'; l.wholesale=raw['priceTier']=='wholesale'; l.manualPrice=true;
         lines.add(l);
       }
       if(lines.isEmpty)lines.add(LineDraft());
@@ -226,6 +227,7 @@ class _BookkeepingState extends State<BookkeepingScreen> {
       'factorMilli': f,
       'unitPrice': price,
       if(kind=='sale') 'priceTier':l.wholesale?'wholesale':'retail',
+      if(kind=='sale') 'note':l.note.text.trim(),
       if (kind == 'purchase')
         'salePriceVnd': parseOrderAmount(l.salePrice.text, 'Giá bán sau nhập'),
       if(kind=='purchase') 'saleWholesaleVnd':parseOrderAmount(l.saleWholesale.text,'Giá sỉ'),
@@ -423,6 +425,7 @@ class _BookkeepingState extends State<BookkeepingScreen> {
     final phoneQuery = CustomerSearch.isPhoneQuery(choice.query);
     final nameController = TextEditingController(text: phoneQuery ? '' : choice.query);
     final phoneController = TextEditingController(text: phoneQuery ? choice.query : '');
+    final groupController = TextEditingController();
     final result = await showDialog<Map<String, String>>(
       context: context,
       builder: (dialogContext) => AlertDialog(
@@ -438,6 +441,7 @@ class _BookkeepingState extends State<BookkeepingScreen> {
               keyboardType: TextInputType.text, maxLength:240,
               decoration: const InputDecoration(
                   helperText:'Ngăn cách bằng dấu /'))),
+          FieldCaption(label:'Nhóm khách hàng',child:TextField(controller:groupController,maxLength:60,decoration:const InputDecoration(hintText:'Khu A, Khu B, Khu xạ trị…'))),
         ])),
         actions: [
           TextButton(
@@ -448,14 +452,14 @@ class _BookkeepingState extends State<BookkeepingScreen> {
                 final name = nameController.text.trim();
                 if (name.isEmpty||name.length>120||phoneController.text.length>240) return;
                 Navigator.pop(dialogContext,
-                    {'name': name, 'phone': contactPhones(phoneController.text).join(' / ')});
+                    {'name': name, 'phone': contactPhones(phoneController.text).join(' / '),'group':groupController.text.trim()});
               },
               child: const Text('Dùng khách này')),
         ],
       ),
     );
     nameController.dispose();
-    phoneController.dispose();
+    phoneController.dispose();groupController.dispose();
     if (result != null && mounted)
       setState(() {
         newCustomer = result;
@@ -868,6 +872,7 @@ class _BookkeepingState extends State<BookkeepingScreen> {
                                       else l.price.clear();
                                       _refreshTierPrices();
                                     }))]),
+                                  if (kind == 'sale') FieldCaption(label:'Ghi chú mặt hàng (tùy chọn)',child:TextField(controller:lines[i].note,maxLength:300,decoration:const InputDecoration(hintText:'Làm sạch, cắt khúc, đóng riêng…'))),
                                   if (kind == 'purchase') ...[
                                     const SizedBox(height: 10),
                                     if (!lines[i].editSalePrice)
@@ -1065,13 +1070,14 @@ class LineDraft {
   bool wholesale = false;
   bool manualPrice = false;
   final saleWholesale=MoneyController(text:"0"), threshold=TextEditingController(), thresholdPrice=MoneyController(text:"0");
+  final note=TextEditingController();
   final unit = TextEditingController(text: 'kg'),
       qty = TextEditingController(text: '1'),
       factor = TextEditingController(text: '1'),
       price = MoneyController(text: '0'),
       salePrice = MoneyController(text: '0');
   void dispose() {
-    unit.dispose();
+    note.dispose(); unit.dispose();
     qty.dispose();
     factor.dispose();
     price.dispose();
@@ -1103,12 +1109,12 @@ class _OrderCustomerPicker extends StatefulWidget {
 }
 
 class _OrderCustomerPickerState extends State<_OrderCustomerPicker> {
-  String query = '';
+  String query = '', group='';
   final controller = TextEditingController();
   @override void dispose(){controller.dispose();super.dispose();}
   @override
   Widget build(BuildContext context) {
-    final matches = CustomerSearch.ordered(widget.customers, query,
+    final matches = CustomerSearch.ordered(widget.customers.where((d)=>group.isEmpty||customerGroup(d.data)==group).toList(), query,
         name:(d)=>'${d.data['name']??''}',phone:(d)=>'${d.data['phone']??''}',
         count:(d)=>widget.counts[d.id]??0,recent:(d)=>widget.recent[d.id]??0);
     return SafeArea(
@@ -1129,6 +1135,7 @@ class _OrderCustomerPickerState extends State<_OrderCustomerPicker> {
                     suffixIcon: query.isEmpty?null:IconButton(tooltip:'Xóa tìm kiếm',icon:const Icon(Icons.clear),onPressed:(){controller.clear();setState(()=>query='');}),
                     hintText: 'Tên, tên không dấu hoặc SĐT')),
             const SizedBox(height: 8),
+            DropdownButtonFormField<String>(value:group,isExpanded:true,decoration:const InputDecoration(labelText:'Nhóm khách'),items:[const DropdownMenuItem(value:'',child:Text('Tất cả nhóm')),for(final g in customerGroups(widget.customers.map((d)=>d.data)))DropdownMenuItem(value:g,child:Text(g))],onChanged:(v)=>setState(()=>group=v??'')),
             Align(alignment:Alignment.centerLeft,child:Text(query.trim().isEmpty?'Gợi ý: khách thường mua, gần đây':'Kết quả: ${matches.length}',style:Theme.of(context).textTheme.bodySmall)),
             Expanded(
               child: ListView.builder(itemCount:matches.length+1,itemBuilder:(context,index){
@@ -1144,6 +1151,7 @@ class _OrderCustomerPickerState extends State<_OrderCustomerPicker> {
                   title:Text('${customer.data['name']??''}'),
                   subtitle:Text([
                     '${customer.data['phone']??''}'.trim().isEmpty?'Chưa có số điện thoại':'${customer.data['phone']}',
+                    customerGroup(customer.data),
                     if((widget.counts[customer.id]??0)>0) '${widget.counts[customer.id]} lần mua',
                   ].join(' · ')),
                   trailing:const Icon(Icons.chevron_right),

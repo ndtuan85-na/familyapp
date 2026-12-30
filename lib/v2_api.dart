@@ -7,6 +7,7 @@ import 'server_transaction.dart';
 import 'product_catalog_identity.dart';
 import 'contact_vcard.dart';
 import 'internal_use.dart';
+import 'preorder_logic.dart';
 
 class FamilyApi {
   static String get household =>
@@ -54,6 +55,9 @@ class FamilyApi {
         'total': orderLineTotal(q, price),
         if(line['priceTier']!=null) 'priceTier':line['priceTier']=='wholesale'?'wholesale':'retail'
       };
+      final lineNote='${line['note']??''}'.trim();
+      if(lineNote.length>300)throw StateError('Ghi chú mặt hàng tối đa 300 ký tự.');
+      if(lineNote.isNotEmpty)normalized['note']=lineNote;
       if (line['salePriceVnd'] != null) {
         normalized['salePriceVnd'] =
             _int(line['salePriceVnd'], 'Giá bán sau nhập');
@@ -210,6 +214,7 @@ class FamilyApi {
           'name': partyName,
           'phone': newParty['phone'],
           'address': '${newParty['address'] ?? ''}',
+          'group': customerGroup(newParty),
           'createdAt': serverStamp,
           'createdBy': actor,
         });
@@ -220,6 +225,7 @@ class FamilyApi {
       final order = <String,dynamic>{
         'kind': kind, 'counterpartyId': partyId, 'counterpartyName': savedPartyName,
         if (kind == 'sale') ...{
+          'counterpartyGroup':customerGroup(partySnap.data()??newParty),
           'counterpartyPhone': '${partySnap.data()?['phone'] ?? newParty?['phone'] ?? ''}'.trim(),
           'counterpartyAddress': '${partySnap.data()?['address'] ?? newParty?['address'] ?? ''}'.trim(),
           if (deliveryNote.isNotEmpty) 'deliveryNote': deliveryNote,
@@ -574,9 +580,9 @@ class FamilyApi {
       await _reserve(tx,(pid)=>root.collection('stock').doc(pid),orderId,demand,(order['lines'] as List).map((l)=>l['productId'] as String));
       final cooked=lines.map((l)=>{...l,'productName':products[l['productId']]!['name']}).toList();
       checkSession();
-      if(party==null)tx.set(partyRef,{'name':newName,'phone':phone,'address':'','createdAt':serverStamp,'createdBy':actor});
+      if(party==null)tx.set(partyRef,{'name':newName,'phone':phone,'address':'','group':customerGroup(newParty),'createdAt':serverStamp,'createdBy':actor});
       tx.update(ref,{'counterpartyId':partyId,'counterpartyName':party?['name']??newName,
-        'counterpartyPhone':party?['phone']??phone,'counterpartyAddress':party?['address']??'',
+        'counterpartyPhone':party?['phone']??phone,'counterpartyAddress':party?['address']??'', 'counterpartyGroup':customerGroup(party??newParty),
         'lines':cooked,'reservationVersion':1,'grossVnd':gross,'surchargeVnd':surcharge,'discountVnd':discount,'paidVnd':paid,'scheduledAt':Timestamp.fromDate(at.toUtc()),
         'deliveryNote':note,'reminderSent':false,'overdueSent':false,'revision':expectedRevision+1,
         'editedBy':actor,'editedAt':serverStamp});
@@ -911,6 +917,7 @@ class FamilyApi {
         if (data[f] != null) body[f] = _int(data[f], f);
       }
     } else {
+      if(kind=='customers' && data.containsKey('group'))body['group']=_text(customerGroup(data),'Nhóm khách',max:60);
       for (final f in ['phone', 'address', 'gender', 'work']) {
         if (data[f] != null) body[f] = '${data[f]}';
       }
@@ -1917,6 +1924,7 @@ class FamilyApi {
       'cashJournal',
       'priceHistory',
       'growthTargets',
+      'preorders',
       'entries'
     ]) {
       final s =

@@ -13,6 +13,16 @@ service cloud.firestore {
       && nonnegative(getAfter(marker(hid)).data.version) && getAfter(marker(hid)).data.version > 0;
   }
   function nonnegative(n) { return n is int && n >= 0 && n <= 9007199254740991; }
+  function preorderLink(hid,docId) {
+   let ids = request.resource.data.convertedIds;
+   let old = resource.data.convertedIds;
+   let saleId = ids[ids.size()-1];
+   let sale = getAfter(/databases/$(database)/documents/households/$(hid)/orders/$(saleId)).data;
+   return ids.size() == old.size()+1 && ids.toSet().hasAll(old.toSet())
+     && sale.kind == 'sale' && sale.status == 'pending'
+     && sale.preorderId == docId && sale.preorderRevision == resource.data.revision
+     && sale.createdBy == request.auth.uid && sale.createdAt == request.time;
+  }
   function stockValid(hid) {
    let n = request.resource.data;
    return nonnegative(n.qtyMilli) && nonnegative(n.valueVnd) && nonnegative(n.version)
@@ -31,10 +41,31 @@ service cloud.firestore {
    allow update: if isMember(hid) && advancing(hid) && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['version','actor','at']);
   }
   match /households/{hid}/{collection}/{docId} {
-   allow read: if isMember(hid) && collection in ['products','customers','suppliers','stock','balances','documents','orders','notifications','deliverySchedules','entries','cashFunds','cashJournal','priceHistory','growthTargets'];
+   allow read: if isMember(hid) && collection in ['products','customers','suppliers','stock','balances','documents','orders','notifications','deliverySchedules','entries','cashFunds','cashJournal','priceHistory','growthTargets','preorders'];
    allow create, update: if collection in ['products','customers','suppliers','documents','orders','deliverySchedules','balances'] && isMember(hid) && advancing(hid)
       && (collection != 'balances' || nonnegative(request.resource.data.balanceVnd))
       && (collection != 'products' || resource == null || request.resource.data.baseUnit == resource.data.baseUnit);
+   // Preorders are not sales: no stock, balances or cash are posted on save.
+   allow create: if collection == 'preorders' && isMember(hid) && advancing(hid)
+     && request.resource.data.status == 'open' && request.resource.data.revision == 1
+     && request.resource.data.createdBy == request.auth.uid
+     && request.resource.data.createdAt == request.time
+     && request.resource.data.updatedBy == request.auth.uid && request.resource.data.updatedAt == request.time
+     && request.resource.data.lines is list && request.resource.data.lines.size() > 0
+     && request.resource.data.lines.size() <= 100 && request.resource.data.convertedIds == [];
+   allow update: if collection == 'preorders' && isMember(hid) && advancing(hid)
+     && resource.data.status == 'open'
+     && request.resource.data.status in ['open','converted','cancelled']
+     && request.resource.data.revision == resource.data.revision + 1
+     && request.resource.data.createdBy == resource.data.createdBy
+     && request.resource.data.createdAt == resource.data.createdAt
+     && request.resource.data.updatedBy == request.auth.uid && request.resource.data.updatedAt == request.time
+     && request.resource.data.lines is list && request.resource.data.lines.size() <= 100
+     && (request.resource.data.status != 'open' || request.resource.data.lines.size() > 0)
+     && (request.resource.data.status != 'converted' || request.resource.data.lines.size() == 0)
+     && request.resource.data.convertedIds is list
+     && ((request.resource.data.convertedIds == resource.data.convertedIds && request.resource.data.status != 'converted')
+       || (request.resource.data.status != 'cancelled' && preorderLink(hid,docId)));
    allow create, update: if isMember(hid) && collection == 'stock' && advancing(hid) && stockValid(hid);
    allow delete: if isMember(hid) && advancing(hid) && (collection in ['products','customers','suppliers'] ||
       (collection == 'stock' && resource.data.get('qtyMilli',0)==0 && resource.data.get('reservedMilli',0)==0) ||

@@ -305,6 +305,7 @@ class _OrderManagementScreenState extends State<OrderManagementScreen> {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text('Số lượng: $quantity${unit.isEmpty ? '' : ' $unit'}'),
+            if('${line['note']??''}'.isNotEmpty)Text('Ghi chú: ${line['note']}'),
             Text(
                 '${kind == 'sale' ? 'Đơn giá bán' : 'Đơn giá nhập'}: ${_orderMoney(price)}${unit.isEmpty ? '' : ' / $unit'}'),
             if (kind == 'purchase' && salePrice != null)

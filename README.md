@@ -1,3 +1,7 @@
+# Cập nhật 9.9.9 Build 999 — Đặt hàng trước
+
+Xem [Hướng dẫn cập nhật, sử dụng và kiểm thử](HUONG_DAN_DAT_HANG_TRUOC_999.md) trước khi push. Cần Publish Firestore Rules mới một lần, vẫn Spark miễn phí.
+
 # Tâm An / FamilyApp 9.9.9 Build 999 — Spark
 
 Bản Spark Analytics: thống nhất Tuấn/Uyên, đầy đủ 6 nhóm phân tích, mục tiêu và số đơn. Dùng Authentication và Firestore Spark miễn phí.

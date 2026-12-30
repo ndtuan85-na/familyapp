@@ -8,12 +8,12 @@ String pendingQuantity(int milli) {
 }
 
 class PackingItem {
-  PackingItem(this.name, this.unit);
-  final String name, unit;
+  PackingItem(this.name, this.unit, [this.note='']);
+  final String name, unit,note;
   int milli = 0;
   final Set<String> orders = {};
   String get description => [pendingQuantity(milli), unit, name]
-      .where((s) => s.isNotEmpty).join(' ');
+      .where((s) => s.isNotEmpty).join(' ') + (note.isEmpty?'':' ($note)');
 }
 
 Map<String, List<SaleRow>> pendingCustomers(Iterable<SaleRow> rows) {
@@ -36,8 +36,9 @@ Map<String, PackingItem> packingItems(Iterable<SaleRow> rows) {
       final rawName = (line['productName'] ?? '').toString().trim();
       final name = rawName.isNotEmpty ? rawName : id.isNotEmpty ? id : 'Mặt hàng';
       final unit = (line['unit'] ?? '').toString().trim();
-      final key = '${id.isEmpty ? 'name:$name' : 'id:$id'}|$unit';
-      final item = result.putIfAbsent(key, () => PackingItem(name, unit));
+      final note=(line['note']??'').toString().trim();
+      final key = '${id.isEmpty ? 'name:$name' : 'id:$id'}|$unit${note.isEmpty?'':'|$note'}';
+      final item = result.putIfAbsent(key, () => PackingItem(name, unit,note));
       item.milli += q.toInt();
       item.orders.add(row.id);
     }
@@ -58,6 +59,7 @@ class PendingCustomerSummary {
   }));
   String warning({required bool cached, required String Function(String) localLabel}) {
     final flags = <String>{
+      if ('${rows.first.customer['group']??rows.first.data['counterpartyGroup']??''}'.trim().isNotEmpty) 'Nhóm: ${rows.first.customer['group']??rows.first.data['counterpartyGroup']}',
       if (cached) 'Dữ liệu có thể chưa mới nhất',
       if (hasIncompleteLines) 'Có dòng hàng thiếu hoặc sai số lượng, cần kiểm tra',
       for (final row in rows)

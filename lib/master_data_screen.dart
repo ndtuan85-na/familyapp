@@ -5,6 +5,7 @@ import 'package:uuid/uuid.dart';
 import 'package:intl/intl.dart';
 import 'balance_screen.dart';
 import 'customer_search.dart';
+import 'preorder_logic.dart';
 import 'phone_contacts_screen.dart';
 
 import 'cloud_sync.dart';
@@ -29,6 +30,7 @@ class _MasterDataScreenState extends State<MasterDataScreen> {
   bool busy = false;
   bool debtFirst=false;
   final search = TextEditingController();
+  String groupFilter='';
 
   static const kinds = ['products', 'customers', 'suppliers'];
   static const labels = ['Hải sản', 'Khách hàng', 'Nhà cung cấp'];
@@ -56,6 +58,7 @@ class _MasterDataScreenState extends State<MasterDataScreen> {
         'phone':'${original['phone']??contact?['phone']??''}',
         'address':'${original['address']??''}',
         'work':'${original['work']??''}',
+        'group':customerGroup(original),
       },
     ));
     if(result==null||!mounted||!sameSession)return;
@@ -242,7 +245,7 @@ class _MasterDataScreenState extends State<MasterDataScreen> {
               selected: {tab},
               onSelectionChanged: busy ? null : (value) => setState(() {
                 tab = value.first;
-                search.clear();
+                search.clear();groupFilter='';
               }),
             )),
         Padding(
@@ -290,10 +293,12 @@ class _MasterDataScreenState extends State<MasterDataScreen> {
             final query=search.text.trim();
             final docs=snapshot.data!.docs.where((doc){
               final row=doc.data();
+              if(tab==1&&groupFilter.isNotEmpty&&customerGroup(row)!=groupFilter)return false;
               return tab==0?CustomerSearch.matches('${row['name']??''}','',query,extra:'${row['category']??''}')
-                :CustomerSearch.matches('${row['name']??''}','${row['phone']??''}',query);
+                :CustomerSearch.matches('${row['name']??''}','${row['phone']??''}',query,extra:tab==1?customerGroup(row):'');
             }).toList()..sort((a,b)=>CustomerSearch.fold('${a.data()['name']??''}').compareTo(CustomerSearch.fold('${b.data()['name']??''}')));
-            if(docs.isEmpty)return Center(child:Text(query.isNotEmpty?'Không tìm thấy kết quả.':tab==0?'Chưa có hải sản. Bấm “Nạp danh mục”.':'Chưa có đối tác. Bấm nút thêm để tạo.'));
+            Widget grouped(Widget child)=>tab!=1?child:Column(children:[Padding(padding:const EdgeInsets.symmetric(horizontal:12),child:DropdownButtonFormField<String>(value:customerGroups(snapshot.data!.docs.map((d)=>d.data())).contains(groupFilter)?groupFilter:'',isExpanded:true,decoration:const InputDecoration(labelText:'Nhóm khách'),items:[const DropdownMenuItem(value:'',child:Text('Tất cả nhóm')),for(final g in customerGroups(snapshot.data!.docs.map((d)=>d.data())))DropdownMenuItem(value:g,child:Text(g))],onChanged:(v)=>setState(()=>groupFilter=v??''))),Expanded(child:child)]);
+            if(docs.isEmpty)return grouped(Center(child:Text(query.isNotEmpty||groupFilter.isNotEmpty?'Không tìm thấy kết quả.':tab==0?'Chưa có hải sản. Bấm “Nạp danh mục”.':'Chưa có đối tác. Bấm nút thêm để tạo.')));
             Widget list(Map<String,int>? balances,bool cached){
               final sorted=[...docs];
               if(debtFirst&&balances!=null)sorted.sort((a,b){
@@ -313,7 +318,7 @@ class _MasterDataScreenState extends State<MasterDataScreen> {
                 return Card(child:Padding(padding:const EdgeInsets.symmetric(vertical:6,horizontal:12),child:Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
                   ListTile(contentPadding:EdgeInsets.zero,leading:CircleAvatar(child:Icon(tab==1?Icons.person_outline:Icons.storefront_outlined)),
                     title:Text(name,style:const TextStyle(fontWeight:FontWeight.w700)),
-                    subtitle:Text([row['phone'],row['address']].where((v)=>v!=null&&'$v'.trim().isNotEmpty).join(' · ')),
+                    subtitle:Text([if(tab==1)customerGroup(row),row['phone'],row['address']].where((v)=>v!=null&&'$v'.trim().isNotEmpty).join(' · ')),
                     trailing:PopupMenuButton<String>(tooltip:'Quản lý đối tác',enabled:!busy,onSelected:(v){
                       if(v=='edit')_partyForm(id:doc.id,existing:row);
                       if(v=='delete')deleteItem(doc.id,name);
@@ -336,7 +341,7 @@ class _MasterDataScreenState extends State<MasterDataScreen> {
               final amounts=data==null||b.hasError||(cached&&data.docs.isEmpty)?null:<String,int>{
                 for(final d in data.docs)if(d.id.startsWith(prefix))d.id.substring(prefix.length):(d.data()['balanceVnd'] as num?)?.toInt()??0,
               };
-              return list(amounts,cached);
+              return grouped(list(amounts,cached));
             });
           },
         )),
@@ -355,12 +360,16 @@ class _PartyForm extends StatefulWidget{
 class _PartyFormState extends State<_PartyForm>{
   late final Map<String,String> values=Map.of(widget.initial);
   final form=GlobalKey<FormState>();
+  late final groupController=TextEditingController(text:values['group']=='Chưa phân nhóm'?'':values['group']);
+  @override void dispose(){groupController.dispose();super.dispose();}
   @override Widget build(BuildContext context)=>AlertDialog(
     title:Text('${widget.editing?'Sửa':'Thêm'} ${widget.customer?'khách hàng':'nhà cung cấp'}'),
     content:SingleChildScrollView(child:Form(key:form,child:Column(mainAxisSize:MainAxisSize.min,children:[
       FieldCaption(label: 'Tên *', child: TextFormField(initialValue:values['name'],autofocus:true,textCapitalization:TextCapitalization.words,maxLength:120,decoration:const InputDecoration(),onChanged:(v)=>values['name']=v,validator:(v)=>v==null||v.trim().isEmpty?'Nhập tên':null)),
       FieldCaption(label: 'Các số điện thoại', child: TextFormField(initialValue:values['phone'],keyboardType:TextInputType.text,maxLength:240,decoration:const InputDecoration(helperText:'Ngăn cách bằng dấu /'),onChanged:(v)=>values['phone']=v)),
       FieldCaption(label: 'Địa chỉ (không bắt buộc)', child: TextFormField(initialValue:values['address'],textCapitalization:TextCapitalization.sentences,maxLength:300,decoration:const InputDecoration(),onChanged:(v)=>values['address']=v)),
+      if(widget.customer) FieldCaption(label:'Nhóm khách hàng',child:TextFormField(controller:groupController,maxLength:60,onChanged:(v)=>values['group']=v,decoration:const InputDecoration(hintText:'Khu A, Khu B, Khu xạ trị, Ngoại viện…'))),
+      if(widget.customer) Wrap(spacing:4,children:[for(final g in defaultCustomerGroups)ActionChip(label:Text(g),onPressed:()=>setState((){groupController.text=g;values['group']=g;}))]),
       if(widget.initial['work']?.isNotEmpty==true)FieldCaption(label: 'Nơi làm việc (đã lưu trước đây)', child: TextFormField(initialValue:values['work'],decoration:const InputDecoration(),onChanged:(v)=>values['work']=v)),
     ]))),
     actions:[TextButton(onPressed:()=>Navigator.pop(context),child:const Text('Hủy')),FilledButton(onPressed:(){

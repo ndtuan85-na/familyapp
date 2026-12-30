@@ -253,7 +253,7 @@ class FamilyServer {
       if(!['products','customers','suppliers'].contains(kind))throw StateError('Danh mục không hợp lệ.');
       return runTransaction((tx)async{
         // Queries follow the revision read: all business writers change it.
-        for(final c in ['orders','documents','entries','deliverySchedules']){
+        for(final c in ['orders','documents','entries','deliverySchedules','preorders']){
           final docs=await r.collection(c).get(fresh);
           for(final d in docs.docs){
             final v=d.data();

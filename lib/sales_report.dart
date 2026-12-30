@@ -66,7 +66,7 @@ class SaleRow {
   String get items => lines.map((line) {
     final q = _number(line['quantityMilli']) / 1000;
     final quantity = q.toStringAsFixed(3).replaceFirst(RegExp(r'\.?0+$'), '');
-    return '${line['productName'] ?? line['productId'] ?? 'Mặt hàng'}: $quantity ${line['unit'] ?? ''}';
+    return '${line['productName'] ?? line['productId'] ?? 'Mặt hàng'}: $quantity ${line['unit'] ?? ''}${_text(line['note']).isEmpty?'':' (${_text(line['note'])})'}';
   }).join('; ');
 }
 

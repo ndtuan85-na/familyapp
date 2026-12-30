@@ -28,6 +28,7 @@ import 'ledger_screen.dart';
 import 'master_data_screen.dart';
 import 'models.dart';
 import 'order_management_screen.dart';
+import 'preorder_screen.dart';
 import 'pending_sync_screen.dart';
 import 'price_backup_screen.dart';
 import 'screens.dart' show HomeScreen;
@@ -178,6 +179,7 @@ class _FamilyHomeScreenState extends State<FamilyHomeScreen> with WidgetsBinding
 
   Widget _orders() => Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
     _heading('Nhập và bán hàng'), _quickActions(), const SizedBox(height: 18),
+    _tile('Đặt hàng trước', 'Gom nhu cầu · gửi NCC · chuyển đơn bán', Icons.playlist_add_check, const PreorderScreen()),
     _tile('Phiếu nhập', 'Đã nhập, sửa phiếu, trả hàng NCC', Icons.move_to_inbox_outlined, const OrderManagementScreen(initialKind: 'purchase')),
     _tile('Đơn bán & giao hàng', 'Chưa giao, đã giao, quá hẹn · xuất danh sách', Icons.local_shipping_outlined, const OrderManagementScreen(initialKind: 'sale')),
     _tile('Xem đơn chưa giao', 'Xem gọn theo khách · xuất Excel · soạn hàng', Icons.list_alt, const SalesDeliveryScreen(pendingOnly: true)),
