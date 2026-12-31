@@ -17,6 +17,7 @@ import 'models.dart';
 import 'pending_sync_screen.dart';
 import 'sales_export.dart';
 import 'sales_report.dart';
+import 'customer_order_text.dart';
 import 'status_style.dart';
 import 'work_priority.dart';
 import 'store.dart';
@@ -230,6 +231,16 @@ class _SalesDeliveryScreenState extends State<SalesDeliveryScreen> {
     catch(_){if(mounted)_message('Không sao chép được danh sách.');}
   }
 
+  Future<void> _copyCustomerOrder(SaleRow row,bool cached) async {
+    if(!validSession)return;
+    try{
+      final text=customerOrderText(row);
+      await Clipboard.setData(ClipboardData(text:text));
+      if(mounted)_message(cached?'Đã sao chép. Dữ liệu đệm, kiểm tra lại trước khi gửi khách.':'Đã sao chép đơn và tổng tiền để gửi khách.');
+    }on StateError catch(e){if(mounted)_message(e.message.toString());}
+    catch(_){if(mounted)_message('Không sao chép được đơn hàng.');}
+  }
+
   @override
   Widget build(BuildContext context) {
     if (!validSession || orders == null || customers == null) {
@@ -439,7 +450,12 @@ class _SalesDeliveryScreenState extends State<SalesDeliveryScreen> {
               Text('Còn phải thu khi lập: ${_vnd(row.unpaidAtOrder)} (không phải công nợ hiện tại)'),
               const Divider(),
               for(final line in row.lines)
-                Padding(padding:const EdgeInsets.symmetric(vertical:4),child:Text('${line['productName']??line['productId']??'Mặt hàng'} · ${(line['quantityMilli'] is num ? line['quantityMilli'] as num : 0)/1000} ${line['unit']??''} · ${_vnd(line['total'] is num ? (line['total'] as num).toInt() : 0)}${'${line['note']??''}'.isEmpty?'':' · Ghi chú: ${line['note']}'}')),
+                Padding(padding:const EdgeInsets.symmetric(vertical:4),child:Text('${line['productName']??line['productId']??'Mặt hàng'} · ${pendingQuantity(line['quantityMilli'] is num ? (line['quantityMilli'] as num).toInt():0)} ${line['unit']??''} · ${_vnd(line['total'] is num ? (line['total'] as num).toInt() : 0)}${'${line['note']??''}'.isEmpty?'':' · Ghi chú: ${line['note']}'}')),
+              const Divider(),
+              if(row.surcharge>0)Text('Phụ thu: ${_vnd(row.surcharge)}'),
+              if(row.discount>0)Text('Giảm giá: -${_vnd(row.discount)}'),
+              Text('Tổng tiền: ${_vnd(row.total)}',style:const TextStyle(fontWeight:FontWeight.w800,color:_green)),
+
             ])),
             Wrap(spacing:8,runSpacing:8,children:[
               if(row.phone.isNotEmpty) TextButton.icon(onPressed:()async{try { await Clipboard.setData(ClipboardData(text:row.phone));_message('Đã sao chép số điện thoại'); } catch (_) { _message('Không sao chép được số điện thoại.'); }},icon:const Icon(Icons.copy,size:17),label:const Text('Số điện thoại')),
@@ -449,6 +465,11 @@ class _SalesDeliveryScreenState extends State<SalesDeliveryScreen> {
             ]),
           ],
         ),
+        if(row.pending||row.delivered)
+          Padding(padding:const EdgeInsets.symmetric(horizontal:14),child:OutlinedButton.icon(
+            key:ValueKey('copy-customer-order:${row.id}'),
+            onPressed:()=>_copyCustomerOrder(row,orderCached),
+            icon:const Icon(Icons.copy_outlined),label:const Text('Sao chép đơn gửi khách'))),
         if (row.pending)
           Padding(
             padding: const EdgeInsets.fromLTRB(14, 4, 14, 12),

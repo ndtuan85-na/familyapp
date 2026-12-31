@@ -1146,42 +1146,48 @@ class _OrderCustomerPickerState extends State<_OrderCustomerPicker> {
           16, 4, 16, 16 + MediaQuery.viewInsetsOf(context).bottom),
       child: SizedBox(
           height: (MediaQuery.sizeOf(context).height-MediaQuery.viewInsetsOf(context).bottom).clamp(0.0,double.infinity).toDouble()*.72,
-          child: Column(children: [
-            Text('Chọn khách hàng',
+          child: Column(crossAxisAlignment:CrossAxisAlignment.stretch,children: [
+            Text('Chọn khách hàng',textAlign:TextAlign.center,
                 style: Theme.of(context).textTheme.titleLarge),
-            const SizedBox(height: 12),
-            TextField(
-                controller: controller,
-                onChanged: (v) => setState(() => query = v),
-                decoration: InputDecoration(
-                    prefixIcon: const Icon(Icons.search),
-                    suffixIcon: query.isEmpty?null:IconButton(tooltip:'Xóa tìm kiếm',icon:const Icon(Icons.clear),onPressed:(){controller.clear();setState(()=>query='');}),
-                    hintText: 'Tên, tên không dấu hoặc SĐT')),
             const SizedBox(height: 8),
-            CustomerGroupOptions(existing:[...customerGroups(widget.customers.map((d)=>d.data)),if(group.isNotEmpty)group],builder:(ctx,groups,failed)=>DropdownButtonFormField<String>(value:group,isExpanded:true,decoration:const InputDecoration(labelText:'Nhóm khách'),items:[const DropdownMenuItem(value:'',child:Text('Tất cả nhóm')),for(final g in groups)DropdownMenuItem(value:g,child:Text(g))],onChanged:(v)=>setState(()=>group=v??''))),
-            Align(alignment:Alignment.centerLeft,child:Text(query.trim().isEmpty?'Gợi ý: khách thường mua, gần đây':'Kết quả: ${matches.length}',style:Theme.of(context).textTheme.bodySmall)),
-            Expanded(
-              child: ListView.builder(itemCount:matches.length+1,itemBuilder:(context,index){
-                if(index==matches.length) return ListTile(
-                  leading: const CircleAvatar(child:Icon(Icons.person_add_alt_1)),
-                  title:Text(query.trim().isEmpty?'Thêm khách mới':'Thêm khách mới “${query.trim()}”'),
-                  subtitle:const Text('Thông tin khách sẽ được lưu cùng phiếu bán'),
-                  onTap:()=>Navigator.pop(context,_CustomerChoice.newCustomer(query.trim())),
-                );
-                final customer=matches[index];
-                return ListTile(
-                  leading:const CircleAvatar(child:Icon(Icons.person_outline)),
-                  title:Text('${customer.data['name']??''}'),
-                  subtitle:Text([
-                    '${customer.data['phone']??''}'.trim().isEmpty?'Chưa có số điện thoại':'${customer.data['phone']}',
-                    customerGroup(customer.data),
-                    if((widget.counts[customer.id]??0)>0) '${widget.counts[customer.id]} lần mua',
-                  ].join(' · ')),
-                  trailing:const Icon(Icons.chevron_right),
-                  onTap:()=>Navigator.pop(context,_CustomerChoice.existing(customer.id)),
-                );
-              }),
+            FilledButton.tonalIcon(
+              key:const Key('sale-add-customer-top'),
+              onPressed:()=>Navigator.pop(context,_CustomerChoice.newCustomer(query.trim())),
+              icon:const Icon(Icons.person_add_alt_1),
+              label:const Text('Thêm khách mới'),
             ),
+            const SizedBox(height:8),
+            Expanded(child:CustomScrollView(
+              keyboardDismissBehavior:ScrollViewKeyboardDismissBehavior.onDrag,
+              slivers:[
+                SliverToBoxAdapter(child:Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
+                  TextField(
+                    controller:controller,onChanged:(v)=>setState(()=>query=v),
+                    decoration:InputDecoration(
+                      prefixIcon:const Icon(Icons.search),
+                      suffixIcon:query.isEmpty?null:IconButton(tooltip:'Xóa tìm kiếm',icon:const Icon(Icons.clear),onPressed:(){controller.clear();setState(()=>query='');}),
+                      hintText:'Tên, tên không dấu hoặc SĐT')),
+                  const SizedBox(height:8),
+                  CustomerGroupOptions(existing:[...customerGroups(widget.customers.map((d)=>d.data)),if(group.isNotEmpty)group],builder:(ctx,groups,failed)=>DropdownButtonFormField<String>(value:group,isExpanded:true,decoration:const InputDecoration(labelText:'Nhóm khách'),items:[const DropdownMenuItem(value:'',child:Text('Tất cả nhóm')),for(final g in groups)DropdownMenuItem(value:g,child:Text(g))],onChanged:(v)=>setState(()=>group=v??''))),
+                  Padding(padding:const EdgeInsets.symmetric(vertical:4),child:Text(query.trim().isEmpty?'Gợi ý: khách thường mua, gần đây':'Kết quả: ${matches.length}',style:Theme.of(context).textTheme.bodySmall)),
+                ])),
+                if(matches.isEmpty)const SliverToBoxAdapter(child:Padding(padding:EdgeInsets.all(12),child:Text('Không tìm thấy khách. Bấm Thêm khách mới ở trên để tạo.'))),
+                SliverList(delegate:SliverChildBuilderDelegate((context,index){
+                  final customer=matches[index];
+                  return ListTile(
+                    leading:const CircleAvatar(child:Icon(Icons.person_outline)),
+                    title:Text('${customer.data['name']??''}'),
+                    subtitle:Text([
+                      '${customer.data['phone']??''}'.trim().isEmpty?'Chưa có số điện thoại':'${customer.data['phone']}',
+                      customerGroup(customer.data),
+                      if((widget.counts[customer.id]??0)>0) '${widget.counts[customer.id]} lần mua',
+                    ].join(' · ')),
+                    trailing:const Icon(Icons.chevron_right),
+                    onTap:()=>Navigator.pop(context,_CustomerChoice.existing(customer.id)),
+                  );
+                },childCount:matches.length)),
+              ],
+            )),
           ])),
     ));
   }

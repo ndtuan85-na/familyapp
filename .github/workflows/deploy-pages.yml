@@ -53,6 +53,7 @@ jobs:
           python3 tool/preorder_picker_contract_test.py
           python3 tool/group_catalog_contract_test.py
           python3 tool/payment_default_contract_test.py
+          python3 tool/customer_copy_contract_test.py
           python3 tool/price_internal_use_contract_test.py
           node --test tool/pwa_update_test.cjs tool/contact_picker_test.cjs
 

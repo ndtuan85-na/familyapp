@@ -1,3 +1,7 @@
+# Cập nhật 9.9.9 Build 999 — Thêm khách nhanh và sao chép từng đơn
+
+Bán hàng → Chọn khách hàng: nút Thêm khách mới cố định trên cùng. Đơn bán & giao hàng: bấm Sao chép đơn gửi khách ngay trên từng đơn chưa giao/đã giao; tên, hàng, số lượng, thành tiền, ghi chú dòng hàng, phụ thu/giảm giá và tổng tiền đã lưu. Không sao chép công nợ hoặc dữ liệu nội bộ. Không đổi Rules hay nghiệp vụ.
+
 # Cập nhật 9.9.9 Build 999 — Mặc định chuyển khoản
 
 Mở thu tiền khách, trả tiền NCC và xác nhận giao có thu tiền: Chuyển khoản là lựa chọn đầu tiên, mặc định. Tiền mặt vẫn chọn được; không thay đổi chứng từ cũ, kiểm soát hoặc Rules của bản danh mục nhóm. Khi xác nhận giao không thu tiền, dữ liệu vẫn giữ quy ước cũ.

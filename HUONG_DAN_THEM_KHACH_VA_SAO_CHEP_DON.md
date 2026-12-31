@@ -1,0 +1,7 @@
+# FamilyApp 9.9.9 Build 999
+- Bán hàng → Chọn khách hàng: nút Thêm khách mới cố định phía trên; danh sách, ô tìm và lọc nhóm cuộn bên dưới để tránh tràn khi bàn phím mở. Nếu đang tìm tên hoặc điện thoại, nhấn thêm vẫn tự điền theo luồng cũ.
+- Đơn bán & giao hàng hoặc chi tiết đơn chưa giao: mỗi đơn chưa giao/đã giao có nút Sao chép đơn gửi khách ngay cả khi chưa mở rộng. Phần chi tiết có tổng tiền cuối danh sách.
+- Nội dung clipboard: tên khách, từng dòng hàng, số lượng, thành tiền, ghi chú dòng hàng, phụ thu/giảm giá nếu có, tổng tiền. Không bao gồm công nợ, nhóm, số điện thoại, người lập, thông tin nội bộ. Không sao chép đơn đã hủy. Không tính lại theo bảng giá hiện tại. Nếu dòng thiếu tiền hoặc tổng không khớp, báo kiểm tra lại đơn. Nếu dữ liệu đệm, thông báo kiểm tra trước khi gửi.
+- Chỉ đọc dữ liệu và sao chép clipboard; không thêm/sửa chứng từ, không thay đổi các cơ chế kiểm soát. Giữ nguyên Firebase Rules của bản nhóm khách. Nếu chưa từng Publish Rules nhóm khách, tiếp tục làm theo hướng dẫn trước đó. Giữ Spark miễn phí và mặc định chuyển khoản.
+- Cập nhật source trên GitHub; revision PWA 20261231-spark-customer-copy. Chờ Actions thành công, mở lại ứng dụng.
+- Kiểm thử: 50 kiểm tra hợp đồng Python, 5 kiểm tra Node PWA/danh bạ đạt; thêm 3 Flutter unit test nội dung sao chép. Chưa có Flutter/Dart SDK tại môi trường hiện tại nên chưa chạy Flutter test/build Web/APK hoặc xác minh iPhone thật. Không tự triển khai production.

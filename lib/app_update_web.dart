@@ -8,7 +8,7 @@ external void _reload();
 Future<String?> availableAppVersion() async {
   try {
     final value = (await _availableVersion().toDart).toDart;
-    return value.isEmpty || value == '9.9.9+20261230-spark-bank-default' ? null : value;
+    return value.isEmpty || value == '9.9.9+20261231-spark-customer-copy' ? null : value;
   } catch (_) { return null; }
 }
 void reloadApp() => _reload();
